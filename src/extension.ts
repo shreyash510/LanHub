@@ -79,16 +79,17 @@ export async function activate(context: vscode.ExtensionContext) {
   const removeMsg = async (mid: string) => {
     const key = openKey;
     const m = key ? chat.messages(key).find((x) => x.mid === mid) : undefined;
-    if (!key || !m) return;
-    const mine = m.from === chat.me.id && !m.deleted;
-    const buttons = mine ? ['Delete for everyone', 'Delete for me'] : ['Delete for me'];
+    // Only your own messages can be deleted.
+    if (!key || !m || m.from !== chat.me.id) return;
+    const canAll = !m.deleted;
+    const buttons = canAll ? ['Delete for everyone', 'Delete for me'] : ['Delete for me'];
     const pick = await vscode.window.showWarningMessage(
       'Delete this message?',
       {
         modal: true,
-        detail: mine
+        detail: canAll
           ? '"Delete for everyone" removes it from everyone\'s chat. They will see "This message was deleted".'
-          : 'It is removed only from your chat. Others still see it.',
+          : 'It is removed only from your chat.',
       },
       ...buttons
     );

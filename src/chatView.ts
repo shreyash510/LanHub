@@ -505,7 +505,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (m.deleted) {
         d.appendChild(el('div', 'deleted', mine ? '🚫 You deleted this message' : '🚫 This message was deleted'));
         d.appendChild(el('div', 'meta', new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
-        addMenu(d, m, mine, true);
+        if (mine) addMenu(d, m, mine, true); // only your own messages can be deleted
         box.appendChild(d);
         continue;
       }
@@ -622,7 +622,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (mine && m.text) item('✏  Edit', () => startEdit(m));
       if (mine) item('ⓘ  Info (seen by)', () => vscode.postMessage({ type: 'info', mid: m.mid }));
     }
-    item('🗑  Delete', () => vscode.postMessage({ type: 'remove', mid: m.mid }), 'danger');
+    // Only your own messages can be deleted.
+    if (mine) item('🗑  Delete', () => vscode.postMessage({ type: 'remove', mid: m.mid }), 'danger');
     d.appendChild(menu);
   }
 

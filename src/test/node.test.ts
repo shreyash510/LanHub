@@ -237,10 +237,43 @@ test('edit, delete for everyone, delete for me, reply', async () => {
   await until(() => texts(b.got).includes('second'), 'b got second');
   assert.equal(b.n.deleteForEveryone(kB, m2.mid), false);
 
-  // Delete for me: gone only on Bob's side.
-  b.n.deleteForMe(kB, m2.mid);
-  assert.equal(b.n.messages(kB).some((x) => x.mid === m2.mid), false);
-  assert.equal(a.n.messages(kA).some((x) => x.mid === m2.mid), true);
+  // Bob cannot delete Asha's message even just for himself.
+  assert.equal(b.n.deleteForMe(kB, m2.mid), false);
+  assert.equal(b.n.messages(kB).some((x) => x.mid === m2.mid), true);
+
+  // Delete for me on my own message: gone only on my side.
+  const m3 = b.n.sendText(kB, 'oops')!;
+  await until(() => texts(a.got).includes('oops'), 'a got oops');
+  assert.equal(b.n.deleteForMe(kB, m3.mid), true);
+  assert.equal(b.n.messages(kB).some((x) => x.mid === m3.mid), false);
+  assert.equal(a.n.messages(kA).some((x) => x.mid === m3.mid), true);
+});
+
+test('nobody can delete or edit someone else\'s message, even with a faked request', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  const c = await makeNode('Chetan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', c.n.port);
+  const key = a.n.createGroup('Team', [b.n.me.id, c.n.me.id]);
+  await until(() => b.n.chats().some((x) => x.key === key) && c.n.chats().some((x) => x.key === key), 'group');
+  const m = a.n.sendText(key, 'Asha wrote this')!;
+  await until(() => texts(b.got, key).includes('Asha wrote this') && texts(c.got, key).includes('Asha wrote this'), 'got');
+
+  // Bob sends faked "delete" and "edit" for Asha's message to everyone.
+  const enqueue = (b.n as unknown as { enqueue: (peer: string, item: object) => void }).enqueue.bind(b.n);
+  for (const peer of [a.n.me.id, c.n.me.id]) {
+    enqueue(peer, { iid: 'fake-del-' + peer, k: 'del', to: key, mid: m.mid });
+    enqueue(peer, { iid: 'fake-edit-' + peer, k: 'edit', to: key, mid: m.mid, text: 'Bob changed it' });
+  }
+  // Wait until both have received (and ignored) them.
+  await until(() => !(b.n as unknown as { store: { outbox: Record<string, unknown[]> } }).store.outbox[c.n.me.id], 'sent');
+  await new Promise((r) => setTimeout(r, 150));
+  for (const n of [a.n, c.n]) {
+    const x = n.messages(key).find((y) => y.mid === m.mid)!;
+    assert.equal(x.deleted, undefined);
+    assert.equal(x.text, 'Asha wrote this');
+  }
 });
 
 test('seen: blue ticks when the other person opens the chat; can be turned off', async () => {

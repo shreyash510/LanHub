@@ -1110,14 +1110,15 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     return true;
   }
 
-  /** Remove a message from my own chat only. */
-  deleteForMe(key: string, mid: string) {
+  /** Remove one of MY messages from my own chat only. Others' messages cannot be deleted. */
+  deleteForMe(key: string, mid: string): boolean {
     const c = this.store.chats[key];
-    if (!c) return;
-    const i = c.msgs.findIndex((x) => x.mid === mid);
-    if (i < 0) return;
+    if (!c) return false;
+    const i = c.msgs.findIndex((x) => x.mid === mid && x.from === this.store.me.id);
+    if (i < 0) return false;
     c.msgs.splice(i, 1);
     this.changed();
+    return true;
   }
 
   /** For "Info": who has seen my message, who only got it, who has not got it yet. */
