@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {

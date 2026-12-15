@@ -57,11 +57,13 @@ Hover a message and click **☺**, then pick 👍 ❤️ 😂 😮 😢 🙏. Re
 (hover to see who). One reaction per person: pick another to change it, the same one again to take it away.
 You get a notification when someone reacts to your message.
 
-## Zone (chess)
+## Zone (chess and tic-tac-toe)
 
 Click **Zone** (before **＋ Group**). The Zone always opens on **games and rooms**, never straight on a board:
 
-- **Games:** the games you can play (only ♞ **Chess** for now). Click a game to see its rooms.
+- **Games:** ♞ **Chess** and # **Tic-tac-toe**. Click a game to see its rooms.
+- **Tic-tac-toe:** X goes first; three in a row wins; a full board is a draw. Click an empty square to play.
+  **Play again** swaps who is X. (No draw offers: a full board is already a draw.)
 - **Your game:** if you are in a room, a card shows it (for example "Your turn") with **Open**.
 - **←** on the board goes back to games and rooms; **←** there goes back to your chats.
 - **Create a room:** pick the **game** and your **color** in the dropdowns, then **Create room**. Everyone on the

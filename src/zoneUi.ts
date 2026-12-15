@@ -67,6 +67,20 @@ export const ZONE_CSS = /* css */ `
   .zp { font-family: 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', sans-serif; font-size: 10cqw; line-height: 1; pointer-events: none; }
   .zp.w { color: var(--white); text-shadow: 0 0 1px var(--black), 0 0 1px var(--black), 0 0 2px var(--black); }
   .zp.b { color: var(--black); text-shadow: 0 0 1px color-mix(in srgb, var(--white) 55%, transparent); }
+  #zTBoard { flex: none; align-self: center; width: min(100%, max(180px, calc(100vh - 330px)), 300px); aspect-ratio: 1;
+             display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 3px;
+             background: color-mix(in srgb, var(--ink) 45%, var(--paper)); border-radius: 4px; overflow: hidden;
+             container-type: inline-size; user-select: none; margin: 4px 0; }
+  #zTBoard button, #zTBoard button:hover { padding: 0; margin: 0; border-radius: 0; min-width: 0; min-height: 0;
+             background: var(--paper); color: var(--ink); cursor: default; display: flex; align-items: center; justify-content: center;
+             font-size: 22cqw; font-weight: 300; line-height: 1; font-family: var(--vscode-font-family); }
+  #zTBoard button.can { cursor: pointer; }
+  #zTBoard button.can:hover { background: color-mix(in srgb, var(--ink) 10%, var(--paper)); }
+  #zTBoard button.can:hover::after { content: attr(data-mine); opacity: .3; }
+  #zTBoard button.last { background: color-mix(in srgb, var(--ink) 8%, var(--paper)); }
+  #zTBoard button.win { background: color-mix(in srgb, var(--ink) 24%, var(--paper)); font-weight: 600; }
+  #zTBoard button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  .zmark { flex: none; width: 14px; text-align: center; font-weight: 700; font-size: 12px; }
   #zPromo { display: flex; align-items: center; gap: 6px; padding: 6px 0 0; font-size: 12px; }
   #zPromo button { padding: 2px 9px; font-size: 17px; line-height: 1.2; }
   #zMoves { flex: none; font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; direction: rtl; text-align: left; padding: 2px 0; }
@@ -108,6 +122,7 @@ export const ZONE_HTML = /* html */ `
     <div id="zRoom" class="hidden">
       <div id="zTop" class="zseat"></div>
       <div id="zBoard"></div>
+      <div id="zTBoard" class="hidden"></div>
       <div id="zPromo" class="hidden"></div>
       <div id="zBottom" class="zseat"></div>
       <div id="zMoves"></div>
@@ -134,12 +149,39 @@ export const ZONE_JS = String.raw`
   let zLastLine = '';
   let zStick = true;      // keep the room chat at the newest message
   /** Games in the Zone. Only chess for now; more can be added here. */
-  const GAMES = [{ id: 'chess', name: 'Chess', icon: '♞', about: '2 players · others can watch' }];
+  const GAMES = [
+    { id: 'chess', name: 'Chess', icon: '\u265E', about: '2 players · others can watch',
+      sides: [['random', 'Any color'], ['w', 'White'], ['b', 'Black']] },
+    { id: 'ttt', name: 'Tic-tac-toe', icon: '#', about: '2 players · three in a row wins',
+      sides: [['random', 'X or O'], ['w', 'X (goes first)'], ['b', 'O']] },
+  ];
+  /** The color / mark choices of the picked game. */
+  function zSides() {
+    const g = GAMES.find((x) => x.id === $('zGame').value) || GAMES[0];
+    const sel = $('zSide'), was = sel.value;
+    sel.textContent = '';
+    for (const [v, label] of g.sides) { const o = el('option', '', label); o.value = v; sel.appendChild(o); }
+    if ([...sel.options].some((o) => o.value === was)) sel.value = was;
+    sel.title = g.id === 'ttt' ? 'Your mark' : 'Your pieces';
+  }
   let zGameFilter = 'chess'; // rooms list shows this game
   /** The board shows only after "Open", "Join", "Watch" or "Create room"; the Zone always opens on the lobby. */
   let zShowRoom = false;
   for (const g of GAMES) {
     const o = el('option', '', g.name); o.value = g.id; $('zGame').appendChild(o);
+  }
+  zSides();
+
+  // Tic-tac-toe: 9 squares, made once.
+  const zTCells = [];
+  for (let i = 0; i < 9; i++) {
+    const b = el('button');
+    b.onclick = () => {
+      const r = state.zone.room;
+      if (!r || !b.classList.contains('can')) return;
+      zAct({ a: 'move', from: i, to: i, n: r.moves.length });
+    };
+    zTCells.push(b); $('zTBoard').appendChild(b);
   }
   const zAct = (act) => vscode.postMessage({ type: 'zoneAct', act });
   const zColor = (r) => (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
@@ -227,9 +269,30 @@ export const ZONE_JS = String.raw`
     zSeat($('zTop'), r, me === 'b' ? 'w' : 'b');
     zSeat($('zBottom'), r, me === 'b' ? 'b' : 'w');
 
-    // Board
-    const targets = new Set(zFrom(zSel).map((m) => m.to));
-    zCells.forEach((cell, n) => {
+    const ttt = r.game === 'ttt';
+    $('zBoard').classList.toggle('hidden', ttt);
+    $('zTBoard').classList.toggle('hidden', !ttt);
+    if (ttt) {
+      // Tic-tac-toe board
+      const mine = me ? (me === 'w' ? 'X' : 'O') : '';
+      const can = z.online && r.state === 'playing' && me === r.turn;
+      const win = new Set(r.line || []);
+      zTCells.forEach((cell, i) => {
+        const m = r.board[i] === '.' ? '' : r.board[i];
+        const free = !m && can;
+        let cls = free ? 'can' : '';
+        if (win.has(i)) cls += ' win';
+        else if (r.last && r.last[0] === i) cls += ' last';
+        cell.className = cls;
+        cell.dataset.mine = free ? mine : '';
+        if (cell.textContent !== m) cell.textContent = m;
+        const where = ['top', 'middle', 'bottom'][Math.floor(i / 3)] + ' ' + ['left', 'center', 'right'][i % 3];
+        cell.setAttribute('aria-label', where + (m ? ' ' + m : free ? ' empty, click to play' : ' empty'));
+      });
+    }
+    // Chess board
+    const targets = new Set(ttt ? [] : zFrom(zSel).map((m) => m.to));
+    if (!ttt) zCells.forEach((cell, n) => {
       const sq = zAt(n), p = r.board[sq], kind = p.toLowerCase(), color = p === kind ? 'b' : 'w';
       const movable = zFrom(sq).length > 0;
       let cls = ((sq >> 3) + sq) % 2 ? 'dark' : '';
@@ -280,7 +343,7 @@ export const ZONE_JS = String.raw`
       if (r.drawBy && r.drawBy !== me) {
         add('Accept draw', () => zAct({ a: 'draw' }), true);
         add('No', () => zAct({ a: 'nodraw' }));
-      } else add('Offer draw', () => zAct({ a: 'draw' }), false, r.drawBy === me);
+      } else if (r.game !== 'ttt') add('Offer draw', () => zAct({ a: 'draw' }), false, r.drawBy === me);
       add(zAsk === 'resign' ? 'Sure? Give up' : 'Give up', () => zSure('resign', { a: 'resign' }));
     }
     if (me && r.state === 'over' && r.w && r.b) {
@@ -313,7 +376,8 @@ export const ZONE_JS = String.raw`
   function zSeat(box, r, c) {
     box.textContent = '';
     const s = r[c], mine = !!s && s.id === state.me.id;
-    box.append(el('span', 'zpip ' + c), el('span', 'nm', s ? (mine ? 'You' : s.name) : 'Free place'));
+    const mark = r.game === 'ttt' ? el('span', 'zmark', c === 'w' ? 'X' : 'O') : el('span', 'zpip ' + c);
+    box.append(mark, el('span', 'nm', s ? (mine ? 'You' : s.name) : 'Free place'));
     if (s && !s.online) box.append(el('span', 'tag', 'reconnecting…'));
     if (r.state === 'playing' && r.turn === c) {
       box.append(el('span', 'turn', (mine ? 'Your turn' : 'Their turn') + (r.check ? ' · check' : '')));
@@ -351,7 +415,7 @@ export const ZONE_JS = String.raw`
       mid.append(el('div', 'title', g.name), el('div', 'sub', g.about + ' · ' + (n ? n + ' open room' + (n > 1 ? 's' : '') : 'no open rooms')));
       row.append(el('div', 'gi', g.icon + '︎'), mid);
       row.title = 'Show ' + g.name + ' rooms';
-      row.onclick = () => { zGameFilter = g.id; $('zGame').value = g.id; renderZone(); };
+      row.onclick = () => { zGameFilter = g.id; $('zGame').value = g.id; zSides(); renderZone(); };
       box.appendChild(row);
     }
   }
@@ -391,8 +455,8 @@ export const ZONE_JS = String.raw`
   new ResizeObserver(() => { if (zStick) $('zLines').scrollTop = $('zLines').scrollHeight; }).observe($('zLines'));
   $('zSend').onclick = zSend;
   $('zText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); zSend(); } });
-  $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value }); };
-  $('zGame').onchange = () => { zGameFilter = $('zGame').value; renderZone(); };
+  $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value, game: $('zGame').value }); };
+  $('zGame').onchange = () => { zGameFilter = $('zGame').value; zSides(); renderZone(); };
   $('zoneBtn').onclick = () => { zShowRoom = false; vscode.postMessage({ type: 'zone', open: true }); };
   $('zBack').onclick = () => {
     // Board → lobby; lobby → chats.

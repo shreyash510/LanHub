@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'crypto';
 import { Color, End, findEnd, inCheck, legalMoves, Move, moveText, other, play, Position, positionKey, START } from './chess';
+import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner } from './ttt';
 
 /**
  * The Zone: a room where two people play and others can watch.
@@ -13,11 +14,17 @@ import { Color, End, findEnd, inCheck, legalMoves, Move, moveText, other, play, 
  */
 
 export const MAX_ROOM_TEXT = 500;
+
+/** The games of the Zone. Rooms from before games existed are chess. */
+export type GameId = 'chess' | 'ttt';
+export const isGame = (g: unknown): g is GameId => g === 'chess' || g === 'ttt';
+export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe' };
 const MAX_ROOM_CHAT = 100;
 
 /** What a person can ask for. */
 export type ZoneAction =
-  | { a: 'create'; side: 'w' | 'b' | 'random' }
+  /** `side`: chess White/Black, or in tic-tac-toe X (w, starts) / O (b). */
+  | { a: 'create'; side: 'w' | 'b' | 'random'; game?: GameId }
   /** Take the free seat, or watch when both seats are taken. */
   | { a: 'join'; id: string }
   | { a: 'leave' }
@@ -36,6 +43,7 @@ export type ZoneAction =
 export interface RoomInfo {
   id: string;
   name: string;
+  game: GameId;
   state: RoomStage;
   players: string[];
   watching: number;
@@ -65,6 +73,9 @@ export interface RoomLine {
 export interface RoomView {
   id: string;
   name: string;
+  game: GameId;
+  /** Tic-tac-toe: the three squares in a row that won. */
+  line?: number[];
   state: RoomStage;
   w?: Seat;
   b?: Seat;
@@ -104,6 +115,10 @@ interface Person {
 export interface Room {
   id: string;
   name: string;
+  /** Not set in rooms saved before games existed: chess. */
+  game?: GameId;
+  /** Tic-tac-toe board. */
+  ttt?: string;
   state: RoomStage;
   w?: Person;
   b?: Person;
@@ -137,12 +152,13 @@ export class Zone {
     return this.people().map((p) => p.id);
   }
 
-  create(name: string, side: unknown) {
+  create(name: string, side: unknown, game: unknown = 'chess') {
     if (this.room) return;
     const color: Color = side === 'w' || side === 'b' ? side : randomInt(2) ? 'w' : 'b';
     this.room = {
       id: randomBytes(8).toString('hex'),
       name: `${name}'s room`,
+      game: isGame(game) ? game : 'chess',
       state: 'waiting',
       [color]: { id: this.owner, name },
       watch: [],
@@ -192,6 +208,7 @@ export class Zone {
         this.finish(room, { winner: other(me), why: `${name} gave up` });
         break;
       case 'draw':
+        if (room.game === 'ttt') break; // a full board is already a draw
         if (room.drawBy === other(me)) this.finish(room, { why: 'both players agreed' });
         else room.drawBy = me;
         break;
@@ -229,6 +246,7 @@ export class Zone {
       r && {
         id: r.id,
         name: r.name,
+        game: r.game ?? 'chess',
         state: r.state,
         players: [r.w, r.b].filter((p): p is Person => !!p).map((p) => p.name),
         watching: r.watch.length,
@@ -273,10 +291,16 @@ export class Zone {
     room.drawBy = undefined;
     room.result = undefined;
     room.again = [];
+    if (room.game === 'ttt') {
+      room.ttt = TTT_EMPTY;
+      this.addLine(room, `New game. ${room.w!.name} is X and starts.`);
+      return;
+    }
     this.addLine(room, `New game. ${room.w!.name} is White and starts.`);
   }
 
   private move(room: Room, me: Color, a: Extract<ZoneAction, { a: 'move' }>) {
+    if (room.game === 'ttt') return this.tttMove(room, me, a);
     if (room.pos.turn !== me || a.n !== room.moves.length) return;
     const m = legalMoves(room.pos).find((x) => x.from === a.from && x.to === a.to && x.promo === (a.promo ?? undefined));
     if (!m) return;
@@ -290,6 +314,20 @@ export class Zone {
     if (room.drawBy === other(me)) room.drawBy = undefined;
     const end = findEnd(room.pos, room.keys);
     if (end) this.finish(room, end);
+  }
+
+  /** Tic-tac-toe: put my mark on the square `a.to`. */
+  private tttMove(room: Room, me: Color, a: Extract<ZoneAction, { a: 'move' }>) {
+    const board = room.ttt ?? TTT_EMPTY;
+    const mark = me === 'w' ? 'X' : 'O';
+    if (a.n !== room.moves.length) return;
+    const next = tttPlay(board, a.to, mark);
+    if (!next) return;
+    room.ttt = next;
+    room.moves.push(`${mark} ${tttSquareName(a.to)}`);
+    room.last = [a.to, a.to];
+    if (tttWinner(next)) this.finish(room, { winner: me, why: 'three in a row' });
+    else if (tttFull(next)) this.finish(room, { why: 'the board is full' });
   }
 
   private finish(room: Room, end: End) {
@@ -337,9 +375,32 @@ export class Zone {
     const r = this.room;
     if (!r) return undefined;
     const seat = (p?: Person): Seat | undefined => p && { id: p.id, name: p.name, online: p.offAt === undefined };
+    if (r.game === 'ttt') {
+      const board = r.ttt ?? TTT_EMPTY;
+      return {
+        id: r.id,
+        name: r.name,
+        game: 'ttt',
+        line: tttWinner(board)?.line,
+        state: r.state,
+        w: seat(r.w),
+        b: seat(r.b),
+        watchers: r.watch.map((p) => p.name),
+        board,
+        turn: tttTurn(board) === 'X' ? 'w' : 'b',
+        check: false,
+        last: r.last,
+        moves: r.moves,
+        legal: r.state === 'playing' ? tttFree(board).map((i) => ({ from: i, to: i })) : [],
+        again: r.again,
+        result: r.result,
+        chat: r.chat,
+      };
+    }
     return {
       id: r.id,
       name: r.name,
+      game: 'chess',
       state: r.state,
       w: seat(r.w),
       b: seat(r.b),
@@ -365,6 +426,7 @@ export function cleanInfo(x: unknown): RoomInfo | undefined {
   return {
     id: r.id,
     name: short(r.name),
+    game: isGame(r.game) ? r.game : 'chess',
     state: r.state,
     players: r.players.slice(0, 2).map(short),
     watching: Number(r.watching) || 0,
@@ -376,15 +438,20 @@ export function cleanInfo(x: unknown): RoomInfo | undefined {
 export function cleanView(x: unknown): RoomView | undefined {
   const r = x as RoomView;
   if (!r || !isRoomId(r.id) || !isStage(r.state)) return undefined;
-  if (typeof r.board !== 'string' || !/^[KQRBNPkqrbnp.]{64}$/.test(r.board)) return undefined;
+  const game: GameId = isGame(r.game) ? r.game : 'chess';
+  const boardOk = game === 'ttt' ? /^[XO.]{9}$/ : /^[KQRBNPkqrbnp.]{64}$/;
+  if (typeof r.board !== 'string' || !boardOk.test(r.board)) return undefined;
   if (![r.watchers, r.moves, r.legal, r.again, r.chat].every(Array.isArray)) return undefined;
-  const isSquare = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < 64;
+  const size = game === 'ttt' ? 9 : 64;
+  const isSquare = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < size;
   const isColor = (c: unknown): c is Color => c === 'w' || c === 'b';
   const seat = (s?: Seat): Seat | undefined =>
     s && typeof s.id === 'string' ? { id: s.id, name: short(s.name), online: s.online === true } : undefined;
   return {
     id: r.id,
     name: short(r.name),
+    game,
+    line: Array.isArray(r.line) && r.line.length === 3 && r.line.every(isSquare) ? r.line : undefined,
     state: r.state,
     w: seat(r.w),
     b: seat(r.b),

@@ -655,7 +655,7 @@ export async function activate(context: vscode.ExtensionContext) {
     info: (mid) => void showInfo(mid),
     showZone,
     zoneAct: (act) => {
-      if (act.a === 'create') chat.createRoom(act.side);
+      if (act.a === 'create') chat.createRoom(act.side, act.game);
       else void chat.zoneAct(act);
     },
     // Next time the panel opens, it shows the chats, never the board.

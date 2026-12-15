@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 import { EventEmitter } from 'events';
-import { cleanInfo, cleanView, Room, RoomInfo, RoomView, Zone, ZoneAction, ZoneState } from './zone';
+import { cleanInfo, cleanView, GameId, isGame, Room, RoomInfo, RoomView, Zone, ZoneAction, ZoneState } from './zone';
 
 /**
  * WhatsApp-style chat between computers on the same network, with no server.
@@ -1575,10 +1575,10 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   }
 
   /** Open a room. Everyone on the network sees it. */
-  createRoom(side: 'w' | 'b' | 'random') {
+  createRoom(side: 'w' | 'b' | 'random', game: GameId = 'chess') {
     if (!this.running || this.joined || this.zone.info()) return;
     this.zoneNote = undefined;
-    this.zone.create(this.store.me.name, side);
+    this.zone.create(this.store.me.name, side, isGame(game) ? game : 'chess');
     for (const id of Object.keys(this.store.contacts)) this.connectTo(id);
     this.zoneChanged();
   }
