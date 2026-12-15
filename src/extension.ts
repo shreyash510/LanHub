@@ -7,6 +7,7 @@ import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
 import { ChatWindow, themeCss } from './chatWindow';
+import { ZoneTree } from './zoneTree';
 import { isValidPin, PinLock } from './pinLock';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
@@ -163,6 +164,8 @@ export async function activate(context: vscode.ExtensionContext) {
   };
 
   const people = new PeopleView();
+  const zoneTree = new ZoneTree();
+  context.subscriptions.push(zoneTree);
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   status.command = 'lanChess.open';
   context.subscriptions.push(people, status);
@@ -277,6 +280,7 @@ export async function activate(context: vscode.ExtensionContext) {
       view.update();
       const list = chat.contacts();
       people.setPeople(unlocked() ? list : []);
+      zoneTree.set(chat.zoneState(), chat.me.id, !unlocked());
       const messages = chat.unreadTotal();
       taskbar.badge(taskbarOn() ? messages : 0);
       const unread = messages + (zoneDot ? 1 : 0);
@@ -849,6 +853,18 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('lanChess.open', () => view.reveal()),
     vscode.commands.registerCommand('lanChess.openChat', (key: string) => openChat(key)),
     vscode.commands.registerCommand('lanChess.lock', () => lockNow()),
+    // From the Zone list: open the Zone on a game, on my board, or join a room.
+    vscode.commands.registerCommand('lanChess.zoneOpen', async (o?: { game?: string; board?: boolean; join?: string }) => {
+      if (!unlocked()) return view.reveal();
+      showZone(true);
+      view.reveal();
+      if (o?.join) {
+        await chat.zoneAct({ a: 'join', id: o.join });
+        setTimeout(() => view.zoneNav({ game: o.game, board: true }), 300);
+      } else {
+        setTimeout(() => view.zoneNav({ game: o?.game, board: !!o?.board }), 250);
+      }
+    }),
     vscode.commands.registerCommand('lanChess.popOut', () => popOut()),
     vscode.commands.registerCommand('lanChess.zone', () => {
       if (!unlocked()) return view.reveal();

@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -39,6 +39,11 @@
           "id": "lanChess.people",
           "name": "People",
           "size": 1
+        },
+        {
+          "id": "lanChess.zone",
+          "name": "Zone",
+          "size": 1
         }
       ]
     },
@@ -46,6 +51,10 @@
       {
         "view": "lanChess.people",
         "contents": "Looking for people on your network…\n[Add a person by IP address](command:lanChess.addByIp)"
+      },
+      {
+        "view": "lanChess.zone",
+        "contents": "Games and rooms show here.\n[Open the Zone](command:lanChess.zoneOpen)"
       }
     ],
     "commands": [
@@ -103,6 +112,12 @@
         "title": "Open in Separate Window",
         "category": "LAN Chess",
         "icon": "$(link-external)"
+      },
+      {
+        "command": "lanChess.zoneOpen",
+        "title": "Open the Zone",
+        "category": "LAN Chess",
+        "icon": "$(game)"
       }
     ],
     "keybindings": [
@@ -144,6 +159,11 @@
           "command": "lanChess.popOut",
           "when": "view == lanChess.chat",
           "group": "navigation@2"
+        },
+        {
+          "command": "lanChess.zoneOpen",
+          "when": "view == lanChess.zone",
+          "group": "navigation@0"
         }
       ]
     },

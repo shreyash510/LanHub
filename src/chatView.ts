@@ -164,6 +164,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.window?.post({ type: 'state', state: { ...state, win: this.deps.getWindowSettings() } });
   }
 
+  /** Zone screen: pick a game, or open my board. */
+  zoneNav(nav: { game?: string; board?: boolean }) {
+    this.post({ type: 'zoneNav', ...nav });
+  }
+
   /** Show the New group screen. */
   showNewGroup() {
     this.post({ type: 'newGroup' });
@@ -912,6 +917,7 @@ ${ZONE_HTML}
       // The Zone always opens on games and rooms, never straight on a board.
       if (screen !== 'zone') { show('zone'); zShowRoom = false; }
       renderZone();
+      zApplyNav();
       return;
     }
     if (screen === 'newGroup') { renderNewGroup(); return; }
@@ -1097,6 +1103,7 @@ ${ZONE_HTML}
       render(false);
     }
     else if (m.type === 'newGroup') { if (!state || !state.lock) openNewGroup(); }
+    else if (m.type === 'zoneNav') { zNav = m; if (screen === 'zone') zApplyNav(); }
     else if (m.type === 'unlockResult') {
       $('pinError').textContent = m.error || '';
       if (m.error) { $('pinInput').value = ''; $('pinInput').focus(); }

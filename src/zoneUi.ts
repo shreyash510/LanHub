@@ -234,6 +234,17 @@ export const ZONE_JS = String.raw`
     zTCells.push(b); $('zTBoard').appendChild(b);
   }
   const zAct = (act) => vscode.postMessage({ type: 'zoneAct', act });
+  /** From the Zone list in the sidebar: which game to show, or my board. */
+  let zNav = null;
+  let zWantBoard = false;
+  function zApplyNav() {
+    if (!zNav) return;
+    const nav = zNav; zNav = null;
+    if (nav.game && GAMES.some((g) => g.id === nav.game)) { zGameFilter = nav.game; $('zGame').value = nav.game; zSides(); }
+    zShowRoom = !!nav.board;
+    zWantBoard = !!nav.board; // if the room is still on its way, open it when it comes
+    renderZone();
+  }
   const zColor = (r) => (r.ludo || r.snake) ? (zLudoSeat(r) >= 0 ? 'p' : null)
     : (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
   /** Am I playing a game that is going on right now? */
@@ -297,6 +308,7 @@ export const ZONE_JS = String.raw`
     $('zNote').textContent = r && !z.online ? 'Connection lost. Waiting for the person who created this room…' : z.note || '';
     $('zNote').classList.toggle('hidden', !$('zNote').textContent);
     if (!r) zShowRoom = false;
+    else if (zWantBoard) { zShowRoom = true; zWantBoard = false; }
     const onBoard = !!r && zShowRoom;
     $('zLobby').classList.toggle('hidden', onBoard);
     $('zRoom').classList.toggle('hidden', !onBoard);
