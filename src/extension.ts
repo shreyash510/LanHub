@@ -6,6 +6,7 @@ import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddress
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
+import { isValidPin, PinLock } from './pinLock';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
 const NAME_KEY = 'lanChess.name';
@@ -35,6 +36,13 @@ export async function activate(context: vscode.ExtensionContext) {
   });
   node = chat;
 
+  // Optional PIN lock: off until the user sets a PIN (⚙ → PIN lock).
+  const lock = new PinLock(context.secrets, state);
+  await lock.init();
+  const unlocked = () => lock.isUnlocked();
+  /** Last time the user used the chat (for auto-lock). */
+  let lastActive = Date.now();
+
   /** The chat open in the panel (undefined = the chats list). */
   let openKey: string | undefined;
   let startError: string | undefined;
@@ -45,6 +53,16 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // ── Panel, People list, status bar ──
   const viewState = (): ViewState => {
+    if (!unlocked()) {
+      // Locked: the panel gets nothing but the lock screen.
+      return {
+        me: { id: '', name: '' },
+        myIps: [],
+        chats: [],
+        zone: { open: false, dot: false } as ViewState['zone'],
+        lock: { waitMs: lock.waitMs() },
+      };
+    }
     const open = openKey ? chat.summary(openKey) : undefined;
     let openState: ViewState['open'];
     if (open && openKey) {
@@ -196,7 +214,7 @@ export async function activate(context: vscode.ExtensionContext) {
       checkZone();
       view.update();
       const list = chat.contacts();
-      people.setPeople(list);
+      people.setPeople(unlocked() ? list : []);
       const messages = chat.unreadTotal();
       taskbar.badge(taskbarOn() ? messages : 0);
       const unread = messages + (zoneDot ? 1 : 0);
@@ -209,6 +227,7 @@ export async function activate(context: vscode.ExtensionContext) {
   };
 
   const openChat = (key: string) => {
+    if (!unlocked()) return view.reveal(); // shows the lock screen
     if (!chat.summary(key)) return;
     openKey = key;
     zoneOpen = false;
@@ -222,6 +241,12 @@ export async function activate(context: vscode.ExtensionContext) {
     const mode = config().get<string>('notifications', 'whenHidden');
     if (mode === 'off') return;
     if (mode === 'whenHidden' && looking() && openKey === key) return;
+    if (!unlocked()) {
+      // Locked: never show who wrote or what.
+      const pick = await vscode.window.showInformationMessage('💬 New message in LAN Chess', 'Open');
+      if (pick === 'Open') view.reveal();
+      return;
+    }
     const c = chat.summary(key);
     const where = c?.kind === 'group' ? `${m.fromName} in ${c.title}` : m.fromName;
     if (m.file) {
@@ -317,20 +342,33 @@ export async function activate(context: vscode.ExtensionContext) {
     return (picked ?? []).map((p) => p.id);
   };
 
-  const groupMenu = async () => {
+  /** ⋮ at the top of a chat: Clear chat (every chat); Add people / Members / Leave (groups). */
+  const chatMenu = async () => {
     const key = openKey;
-    if (!key?.startsWith('g:')) return;
+    if (!key) return;
+    const title = chat.summary(key)?.title ?? 'this chat';
+    const isGroup = key.startsWith('g:');
     const gid = key.slice(2);
-    const members = chat.groupMembers(gid);
-    const pick = await vscode.window.showQuickPick(
-      [
-        { id: 'add', label: '$(person-add) Add people' },
-        { id: 'members', label: '$(organization) Members', description: `${members.length}` },
-        { id: 'leave', label: '$(sign-out) Leave group' },
-      ],
-      { title: chat.summary(key)?.title }
-    );
-    if (pick?.id === 'add') {
+    const members = isGroup ? chat.groupMembers(gid) : [];
+    const items = [
+      ...(isGroup
+        ? [
+            { id: 'add', label: '$(person-add) Add people' },
+            { id: 'members', label: '$(organization) Members', description: `${members.length}` },
+          ]
+        : []),
+      { id: 'clear', label: '$(trash) Clear chat', description: 'delete all messages in this chat' },
+      ...(isGroup ? [{ id: 'leave', label: '$(sign-out) Leave group' }] : []),
+    ];
+    const pick = await vscode.window.showQuickPick(items, { title });
+    if (pick?.id === 'clear') {
+      const ok = await vscode.window.showWarningMessage(
+        `Delete all messages in "${title}"?`,
+        { modal: true, detail: 'They are removed only from your computer. Others still have their messages.' },
+        'Delete all messages'
+      );
+      if (ok === 'Delete all messages') chat.clearChat(key);
+    } else if (pick?.id === 'add') {
       const ids = await pickPeople('Add people to the group', new Set(members.map((m) => m.id)));
       if (ids.length) chat.addMembers(gid, ids);
     } else if (pick?.id === 'members') {
@@ -388,7 +426,115 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
   };
 
+  // ── PIN lock ──
+  const validatePin = (v: string) => (isValidPin(v) ? undefined : 'Type exactly 4 digits');
+  const askNewPin = async (title: string, step: number, total: number): Promise<string | undefined> => {
+    const pin = await vscode.window.showInputBox({
+      title: `${title} (${step}/${total})`,
+      prompt: 'Choose a 4-digit PIN',
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: validatePin,
+    });
+    if (!pin) return undefined;
+    const again = await vscode.window.showInputBox({
+      title: `${title} (${step + 1}/${total})`,
+      prompt: 'Type the same PIN again',
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (v) => validatePin(v) ?? (v === pin ? undefined : 'The PINs are not the same'),
+    });
+    return again === pin ? pin : undefined;
+  };
+  const confirmCurrentPin = async (title: string, total: number): Promise<boolean> => {
+    const current = await vscode.window.showInputBox({
+      title: `${title} (1/${total})`,
+      prompt: 'Your current PIN',
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: validatePin,
+    });
+    if (!current) return false;
+    if (!(await lock.check(current))) {
+      const wait = lock.waitMs();
+      void vscode.window.showErrorMessage(
+        wait > 0 ? `Too many wrong tries. Wait ${Math.ceil(wait / 1000)} seconds.` : 'Wrong PIN.'
+      );
+      return false;
+    }
+    return true;
+  };
+  const syncLockContext = () => {
+    void vscode.commands.executeCommand('setContext', 'lanChess.pinEnabled', lock.isEnabled());
+    void vscode.commands.executeCommand('setContext', 'lanChess.unlocked', unlocked());
+  };
+  const setPin = async () => {
+    const pin = await askNewPin('Set PIN', 1, 2);
+    if (!pin) return;
+    await lock.setPin(pin);
+    lastActive = Date.now();
+    void vscode.window.showInformationMessage(
+      'PIN lock is on. LAN Chess locks when VS Code starts, when you click 🔒, and after a few minutes away.'
+    );
+  };
+  const changePin = async () => {
+    if (!(await confirmCurrentPin('Change PIN', 3))) return;
+    const pin = await askNewPin('Change PIN', 2, 3);
+    if (pin) {
+      await lock.setPin(pin);
+      void vscode.window.showInformationMessage('PIN changed.');
+    }
+  };
+  const removePin = async () => {
+    if (!(await confirmCurrentPin('Remove PIN', 1))) return;
+    await lock.removePin();
+    void vscode.window.showInformationMessage('PIN lock is off.');
+  };
+  const lockNow = () => {
+    if (!lock.isEnabled()) {
+      void vscode.window.showInformationMessage('Set a PIN first: ⚙ → PIN lock → Set PIN.');
+      return;
+    }
+    lock.lock();
+  };
+  const forgotPin = async () => {
+    const ok = await vscode.window.showWarningMessage(
+      'Forgot your PIN?',
+      {
+        modal: true,
+        detail:
+          'To keep your chats private, this deletes all your chat messages and shared files on this computer, and turns the PIN lock off. Your people and groups stay. You can set a new PIN afterwards.',
+      },
+      'Delete my chats and remove PIN'
+    );
+    if (ok !== 'Delete my chats and remove PIN') return;
+    chat.wipeHistory();
+    await lock.removePin();
+    openKey = undefined;
+    zoneOpen = false;
+    update();
+  };
+  lock.onDidChange(() => {
+    syncLockContext();
+    if (!unlocked()) {
+      // Locked: close the open chat, so nothing shows behind the lock.
+      openKey = undefined;
+      zoneOpen = false;
+    }
+    update();
+  });
+  syncLockContext();
+
+  // Auto-lock after some minutes away from the chat.
+  const autoLockTimer = setInterval(() => {
+    if (view.isVisible() && vscode.window.state.focused) lastActive = Date.now();
+    const minutes = config().get<number>('autoLockMinutes', 5);
+    if (lock.isEnabled() && unlocked() && minutes > 0 && Date.now() - lastActive > minutes * 60_000) lock.lock();
+  }, 15_000);
+  context.subscriptions.push({ dispose: () => clearInterval(autoLockTimer) });
+
   const settings = async () => {
+    if (!unlocked()) return view.reveal(); // unlock first
     const mode = config().get<string>('notifications', 'whenHidden');
     const modeLabel: Record<string, string> = {
       whenHidden: 'When I am not looking at that chat',
@@ -399,12 +545,47 @@ export async function activate(context: vscode.ExtensionContext) {
       [
         { id: 'name', label: '$(account) Change my name', description: getName() },
         { id: 'notify', label: '$(bell) Notifications', description: modeLabel[mode] ?? mode },
+        { id: 'pin', label: '$(lock) PIN lock', description: lock.isEnabled() ? 'on' : 'off' },
         { id: 'ip', label: '$(plug) Add a person by IP address' },
+        { id: 'clearAll', label: '$(trash) Delete all chats', description: 'all messages, on this computer' },
         { id: 'update', label: '$(sync) Check for updates', description: `you have ${myVersion}` },
-        { id: 'all', label: '$(gear) All LAN Chess settings', description: 'port and more' },
+        { id: 'all', label: '$(gear) All LAN Chess settings', description: 'port, auto-lock and more' },
       ],
       { title: 'LAN Chess: Profile & Settings' }
     );
+    if (pick?.id === 'pin') {
+      const pinPick = await vscode.window.showQuickPick(
+        lock.isEnabled()
+          ? [
+              { id: 'lock', label: '$(lock) Lock now' },
+              { id: 'change', label: '$(key) Change PIN' },
+              { id: 'remove', label: '$(unlock) Remove PIN (turn the lock off)' },
+            ]
+          : [{ id: 'set', label: '$(lock) Set PIN', description: 'ask for a 4-digit PIN to open LAN Chess' }],
+        { title: 'PIN lock' }
+      );
+      if (pinPick?.id === 'set') await setPin();
+      else if (pinPick?.id === 'lock') lockNow();
+      else if (pinPick?.id === 'change') await changePin();
+      else if (pinPick?.id === 'remove') await removePin();
+      return;
+    }
+    if (pick?.id === 'clearAll') {
+      const ok = await vscode.window.showWarningMessage(
+        'Delete all chats?',
+        {
+          modal: true,
+          detail: 'All messages in all your chats are removed from your computer. Your people and groups stay. Others still have their messages.',
+        },
+        'Delete all chats'
+      );
+      if (ok === 'Delete all chats') {
+        chat.clearAllChats();
+        openKey = undefined;
+        update();
+      }
+      return;
+    }
     if (pick?.id === 'name') await changeName();
     else if (pick?.id === 'ip') await addByIp();
     else if (pick?.id === 'update') await checkUpdates(true);
@@ -421,6 +602,22 @@ export async function activate(context: vscode.ExtensionContext) {
 
   const view = new ChatViewProvider({
     getState: viewState,
+    isLocked: () => !unlocked(),
+    unlock: async (pin) => {
+      const r = await lock.unlock(pin);
+      if (r.ok) {
+        lastActive = Date.now();
+        return undefined;
+      }
+      if (r.retryAfterMs > 0) return `Too many wrong tries. Wait ${Math.ceil(r.retryAfterMs / 1000)} seconds.`;
+      return r.attemptsLeft !== undefined && r.attemptsLeft <= 2
+        ? `Wrong PIN. ${r.attemptsLeft} ${r.attemptsLeft === 1 ? 'try' : 'tries'} left before a wait.`
+        : 'Wrong PIN.';
+    },
+    forgotPin: () => void forgotPin(),
+    onActivity: () => {
+      lastActive = Date.now();
+    },
     open: openChat,
     back: () => {
       openKey = undefined;
@@ -435,7 +632,7 @@ export async function activate(context: vscode.ExtensionContext) {
       if (!name.trim() || !ids.length) return;
       openChat(chat.createGroup(name, ids));
     },
-    groupMenu: () => void groupMenu(),
+    groupMenu: () => void chatMenu(),
     react: (mid, emoji) => {
       if (openKey) chat.react(openKey, mid, emoji);
     },
@@ -543,6 +740,7 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
     // Tell me when someone reacts to my message (like WhatsApp).
     if (!emoji || m.from !== chat.me.id || config().get<string>('notifications', 'whenHidden') === 'off') return;
+    if (!unlocked()) return;
     if (looking() && openKey === key) return;
     const what = m.file ? m.file.name : m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text;
     void vscode.window
@@ -561,18 +759,21 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, view),
     vscode.commands.registerCommand('lanChess.open', () => view.reveal()),
     vscode.commands.registerCommand('lanChess.openChat', (key: string) => openChat(key)),
+    vscode.commands.registerCommand('lanChess.lock', () => lockNow()),
     vscode.commands.registerCommand('lanChess.zone', () => {
+      if (!unlocked()) return view.reveal();
       if (zoneOpen && view.isVisible()) return showZone(false);
       showZone(true);
       view.reveal();
     }),
     vscode.commands.registerCommand('lanChess.newGroup', () => {
+      if (!unlocked()) return view.reveal();
       showZone(false);
       view.reveal();
       setTimeout(() => view.showNewGroup(), 200);
     }),
-    vscode.commands.registerCommand('lanChess.addByIp', () => addByIp()),
-    vscode.commands.registerCommand('lanChess.rename', () => changeName()),
+    vscode.commands.registerCommand('lanChess.addByIp', () => (unlocked() ? addByIp() : view.reveal())),
+    vscode.commands.registerCommand('lanChess.rename', () => (unlocked() ? changeName() : view.reveal())),
     vscode.commands.registerCommand('lanChess.settings', () => settings()),
     vscode.commands.registerCommand('lanChess.checkUpdates', () => checkUpdates(true)),
     { dispose: () => chat.stop() }

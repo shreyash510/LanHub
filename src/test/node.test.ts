@@ -338,6 +338,47 @@ test('typing: shows in one-to-one and groups, ends on stop, on a message, or by 
   assert.deepEqual(typingOf(b.n, g), ['Chetan']);
 });
 
+test('clear chat, delete all chats, and forgot-PIN erase (only on this computer)', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const kA = `d:${b.n.me.id}`;
+  const kB = `d:${a.n.me.id}`;
+  a.n.sendText(kA, 'one');
+  b.n.sendText(kB, 'two');
+  const g = a.n.createGroup('G', [b.n.me.id]);
+  a.n.sendText(g, 'group msg');
+  await until(() => texts(b.got).includes('group msg') && texts(a.got).includes('two'), 'got all');
+
+  // Clear one chat: only that chat, only on Asha's computer.
+  a.n.clearChat(kA);
+  assert.equal(a.n.messages(kA).length, 0);
+  assert.ok(a.n.messages(g).length > 0);
+  assert.equal(b.n.messages(kB).length, 2);
+
+  // Delete all chats: every chat empty, people and groups stay.
+  a.n.clearAllChats();
+  assert.equal(a.n.messages(g).length, 0);
+  assert.equal(a.n.unreadTotal(), 0);
+  assert.ok(a.n.chats().some((x) => x.key === g));
+  assert.ok(a.n.contacts().some((x) => x.id === b.n.me.id));
+
+  // Chatting still works after.
+  b.n.sendText(kB, 'still here');
+  await until(() => a.n.messages(kA).some((x) => x.text === 'still here'), 'after clear');
+
+  // Forgot PIN: history and shared files gone; people stay.
+  const src = path.join(tmp, 'secret.txt');
+  fs.writeFileSync(src, 'secret');
+  await b.n.sendFile(kB, src);
+  b.n.wipeHistory();
+  assert.equal(b.n.messages(kB).length, 0);
+  assert.equal(fs.existsSync(path.join(b.dir, 'files')), false);
+  assert.ok(b.n.contacts().some((x) => x.id === a.n.me.id));
+  const saved = JSON.parse(fs.readFileSync(path.join(b.dir, 'store.json'), 'utf8'));
+  assert.deepEqual(saved.chats, {});
+});
+
 test('images: fetched by themselves so they show; sender has a viewable copy', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bob');

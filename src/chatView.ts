@@ -20,6 +20,8 @@ export interface ViewState {
   };
   /** `open`: the Zone screen is showing. `dot`: something new there. */
   zone: ZoneState & { open: boolean; dot: boolean };
+  /** Set when LAN Chess is locked: only the PIN screen shows. */
+  lock?: { waitMs: number };
 }
 
 type FromView =
@@ -43,10 +45,21 @@ type FromView =
   | { type: 'typing'; on: boolean }
   | { type: 'info'; mid: string }
   | { type: 'zone'; open: boolean }
-  | { type: 'zoneAct'; act: ZoneAction };
+  | { type: 'zoneAct'; act: ZoneAction }
+  | { type: 'unlock'; pin: string }
+  | { type: 'forgotPin' };
+
+/** What the panel may still ask for while LAN Chess is locked. */
+const ALLOWED_WHILE_LOCKED = new Set(['ready', 'unlock', 'forgotPin']);
 
 export interface ChatViewDeps {
   getState: () => ViewState;
+  isLocked: () => boolean;
+  /** Try a PIN: undefined if it opened, else a message to show. */
+  unlock: (pin: string) => Promise<string | undefined>;
+  forgotPin: () => void;
+  /** The user did something in the panel (for auto-lock). */
+  onActivity: () => void;
   open: (key: string) => void;
   back: () => void;
   send: (text: string, replyTo?: string) => void;
@@ -118,9 +131,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private onMessage(m: FromView) {
+    // Locked: ignore everything but the PIN screen.
+    if (this.deps.isLocked() && !ALLOWED_WHILE_LOCKED.has(m.type)) return;
+    if (m.type !== 'ready') this.deps.onActivity();
     switch (m.type) {
       case 'ready':
         this.update();
+        break;
+      case 'unlock':
+        void this.deps.unlock(String(m.pin ?? '')).then((error) => {
+          void this.view?.webview.postMessage({ type: 'unlockResult', error });
+          this.update();
+        });
+        break;
+      case 'forgotPin':
+        this.deps.forgotPin();
         break;
       case 'open':
         this.deps.open(String(m.key));
@@ -357,10 +382,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   .pick label { display: flex; align-items: center; gap: 9px; padding: 6px 8px; cursor: pointer; }
   .pick label:hover { background: var(--vscode-list-hoverBackground); }
   .pick input { width: auto; }
+  /* Lock screen */
+  #lockScreen { align-items: center; justify-content: center; text-align: center; padding: 20px; gap: 10px; }
+  #lockScreen .big { font-size: 40px; line-height: 1; }
+  #lockScreen h2 { margin: 4px 0 0; font-size: 15px; }
+  #pinInput { width: 120px; text-align: center; font-size: 22px; letter-spacing: 10px; padding: 6px; }
+  #pinError { min-height: 1.4em; font-size: 12px; color: var(--vscode-errorForeground); }
+  #forgotLink { font-size: 12px; opacity: .75; cursor: pointer; text-decoration: underline; background: none; color: inherit; }
 ${ZONE_CSS}</style>
 </head>
 <body>
   <div id="error" class="error hidden"></div>
+
+  <!-- Locked -->
+  <section id="lockScreen" class="hidden">
+    <div class="big">🔒</div>
+    <h2>LAN Chess is locked</h2>
+    <div class="muted small">Type your 4-digit PIN</div>
+    <input id="pinInput" type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="PIN">
+    <button id="unlockBtn">Unlock</button>
+    <div id="pinError"></div>
+    <button id="forgotLink" title="Deletes your chats on this computer and turns the lock off">Forgot PIN?</button>
+  </section>
 
   <!-- Chats list -->
   <section id="list">
@@ -381,7 +424,7 @@ ${ZONE_CSS}</style>
       <button id="backBtn" class="icon" title="Back to chats">←</button>
       <div id="chatAv"></div>
       <div class="mid"><div id="chatTitle" class="title"></div><div id="chatSub" class="sub"></div></div>
-      <button id="groupBtn" class="icon hidden" title="Group: add people, members, leave">⋯</button>
+      <button id="groupBtn" class="icon" title="More: clear chat (and for groups: add people, members, leave)">⋮</button>
     </div>
     <div class="msgwrap">
       <div id="msgs"></div>
@@ -473,7 +516,7 @@ ${ZONE_HTML}
   }
   function show(s) {
     screen = s;
-    for (const id of ['list', 'chat', 'newGroup', 'zone']) $(id).classList.toggle('hidden', id !== s);
+    for (const id of ['list', 'chat', 'newGroup', 'zone', 'lockScreen']) $(id).classList.toggle('hidden', id !== s);
   }
 
   // ── Chats list ──
@@ -520,7 +563,6 @@ ${ZONE_HTML}
         ? c.members.map((m) => (m.id === state.me.id ? 'You' : m.name)).join(', ')
         : (c.online ? 'online' : 'offline · messages wait until they are back');
     $('chatSub').classList.toggle('typing', !!c.typing);
-    $('groupBtn').classList.toggle('hidden', c.kind !== 'group');
 
     const box = $('msgs');
     if (force) { stick = true; unseen = 0; seenCount = o.msgs.length; }
@@ -748,6 +790,19 @@ ${ZONE_HTML}
 
   function render(scrollDown) {
     if (!state) return;
+    if (state.lock) {
+      // Locked: forget anything shown before, show only the PIN screen.
+      if (screen !== 'lockScreen') {
+        $('msgs').textContent = ''; $('rows').textContent = ''; $('text').value = '';
+        images.clear(); asked.clear(); pending = []; renderPending(); openKey = null;
+        $('pinInput').value = ''; $('pinError').textContent = '';
+        show('lockScreen');
+      }
+      if (state.lock.waitMs > 0) $('pinError').textContent = 'Too many wrong tries. Wait ' + Math.ceil(state.lock.waitMs / 1000) + ' seconds.';
+      $('pinInput').focus();
+      return;
+    }
+    if (screen === 'lockScreen') show('list');
     $('error').textContent = state.error || '';
     $('error').classList.toggle('hidden', !state.error);
     $('zoneDot').classList.toggle('hidden', !state.zone.dot);
@@ -894,6 +949,21 @@ ${ZONE_HTML}
     addFiles(files);
   });
 
+  // ── Lock screen ──
+  function tryUnlock() {
+    const pin = $('pinInput').value.trim();
+    if (!/^\\d{4}$/.test(pin)) { $('pinError').textContent = 'Type your 4-digit PIN.'; return; }
+    $('pinError').textContent = '';
+    vscode.postMessage({ type: 'unlock', pin });
+  }
+  $('unlockBtn').onclick = tryUnlock;
+  $('pinInput').addEventListener('input', () => {
+    $('pinInput').value = $('pinInput').value.replace(/\\D/g, '').slice(0, 4);
+    if ($('pinInput').value.length === 4) tryUnlock();
+  });
+  $('pinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') tryUnlock(); });
+  $('forgotLink').onclick = () => vscode.postMessage({ type: 'forgotPin' });
+
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (m.type === 'state') {
@@ -906,7 +976,11 @@ ${ZONE_HTML}
       }
       render(false);
     }
-    else if (m.type === 'newGroup') openNewGroup();
+    else if (m.type === 'newGroup') { if (!state || !state.lock) openNewGroup(); }
+    else if (m.type === 'unlockResult') {
+      $('pinError').textContent = m.error || '';
+      if (m.error) { $('pinInput').value = ''; $('pinInput').focus(); }
+    }
     else if (m.type === 'image') { images.set(m.fid, m.url); if (screen === 'chat') renderChat(); }
   });
 ${ZONE_JS}

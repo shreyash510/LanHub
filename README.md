@@ -96,10 +96,29 @@ The **⚙** at the top of the panel:
 
 - **Change my name** (others see it right away).
 - **Notifications**: when to show them.
+- **PIN lock** (see below).
 - **Add a person by IP address**: for networks where people do not show up by themselves.
   They must have LAN Chess open.
+- **Delete all chats**: removes all messages of all chats from your computer (people and groups stay).
 - **Check for updates** (see below).
 - **All LAN Chess settings**.
+
+**In a chat**, the **⋮** at the top: **Clear chat** (delete all its messages, on your computer only), and in
+groups also **Add people**, **Members**, **Leave group**.
+
+## 🔒 PIN lock
+
+Off until you turn it on: **⚙ → PIN lock → Set PIN** (4 digits, typed twice).
+
+- LAN Chess then locks **when VS Code starts**, when you click **🔒** at the top of the panel, and after
+  **5 minutes away** from the chat (setting `lanChess.autoLockMinutes`, 0 = never by itself).
+- When locked, the panel shows only the PIN screen and the People list is hidden. Notifications say only
+  "New message in LAN Chess", without name or text. Messages still arrive and the counts still show.
+- After 5 wrong PINs you must wait 30 seconds, then longer each time.
+- **⚙ → PIN lock** also has **Lock now**, **Change PIN** and **Remove PIN**.
+- **Forgot PIN?** on the lock screen deletes your chat messages and shared files on this computer (so nobody can
+  get past the lock that way) and turns the lock off. People and groups stay.
+- The PIN is kept only as a salted hash in VS Code's secret storage, never as plain text.
 
 ## Updates from a colleague
 

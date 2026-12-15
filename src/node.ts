@@ -1071,6 +1071,42 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     });
   }
 
+  /** Clear chat: delete all messages of one chat, on this computer only. */
+  clearChat(key: string) {
+    const c = this.store.chats[key];
+    if (!c) return;
+    c.msgs = [];
+    c.unread = 0;
+    this.changed();
+  }
+
+  /** Delete all chats: every message of every chat, on this computer only. */
+  clearAllChats() {
+    for (const c of Object.values(this.store.chats)) {
+      c.msgs = [];
+      c.unread = 0;
+    }
+    this.changed();
+  }
+
+  /**
+   * Forgot PIN: erase my chat history and the files and images on this
+   * computer. People, groups and messages still waiting to be delivered stay.
+   */
+  wipeHistory() {
+    this.store.chats = {};
+    this.imageQueue.clear();
+    for (const dir of [this.filesDir, this.mediaDir]) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // in use; files there can no longer be reached from the chat anyway
+      }
+    }
+    this.saveNow();
+    this.emit('changed');
+  }
+
   // ── Typing… ──
 
   /** Who is typing where: chat key → person id → until when. */

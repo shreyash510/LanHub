@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -91,6 +91,12 @@
         "command": "lanChess.checkUpdates",
         "title": "Check for Updates (from colleagues)",
         "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.lock",
+        "title": "Lock Now",
+        "category": "LAN Chess",
+        "icon": "$(lock)"
       }
     ],
     "keybindings": [
@@ -122,6 +128,11 @@
           "command": "lanChess.addByIp",
           "when": "view == lanChess.people",
           "group": "navigation@0"
+        },
+        {
+          "command": "lanChess.lock",
+          "when": "view == lanChess.chat && lanChess.pinEnabled && lanChess.unlocked",
+          "group": "navigation@9"
         }
       ]
     },
@@ -159,6 +170,13 @@
           ],
           "default": "whenHidden",
           "description": "VS Code notifications for new chat messages."
+        },
+        "lanChess.autoLockMinutes": {
+          "type": "integer",
+          "default": 5,
+          "minimum": 0,
+          "maximum": 240,
+          "description": "With a PIN set: lock LAN Chess after this many minutes away from the chat (0 = only when VS Code starts or you click the lock)."
         }
       }
     }
