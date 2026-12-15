@@ -22,6 +22,23 @@ export interface ViewState {
   zone: ZoneState & { open: boolean; dot: boolean };
   /** Set when LAN Chess is locked: only the PIN screen shows. */
   lock?: { waitMs: number };
+  /** Sidebar only: the chat is open in its own window. */
+  floating?: boolean;
+  /** Window only: its settings, for the window bar. */
+  win?: { transparency: number; onTop: boolean };
+}
+
+/** Commands from the window bar (or the sidebar note). */
+export type WindowCmd =
+  | { a: 'transparency'; v: number }
+  | { a: 'onTop'; v: boolean }
+  | { a: 'dock' }
+  | { a: 'show' }
+  | { a: 'popout' };
+
+/** Where else the chat page is shown (the separate window). */
+export interface ChatTarget {
+  post(msg: unknown): void;
 }
 
 type FromView =
@@ -47,10 +64,11 @@ type FromView =
   | { type: 'zone'; open: boolean }
   | { type: 'zoneAct'; act: ZoneAction }
   | { type: 'unlock'; pin: string }
-  | { type: 'forgotPin' };
+  | { type: 'forgotPin' }
+  | { type: 'windowCmd'; cmd: WindowCmd };
 
 /** What the panel may still ask for while LAN Chess is locked. */
-const ALLOWED_WHILE_LOCKED = new Set(['ready', 'unlock', 'forgotPin']);
+const ALLOWED_WHILE_LOCKED = new Set(['ready', 'unlock', 'forgotPin', 'windowCmd']);
 
 export interface ChatViewDeps {
   getState: () => ViewState;
@@ -60,6 +78,9 @@ export interface ChatViewDeps {
   forgotPin: () => void;
   /** The user did something in the panel (for auto-lock). */
   onActivity: () => void;
+  /** Window bar: transparency, on top, back to VS Code; sidebar note: show / bring back. */
+  windowCmd: (cmd: WindowCmd) => void;
+  getWindowSettings: () => { transparency: number; onTop: boolean };
   open: (key: string) => void;
   back: () => void;
   send: (text: string, replyTo?: string) => void;
@@ -116,14 +137,41 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return !!this.view?.visible;
   }
 
-  /** Send the latest state to the panel. */
+  /** The separate window, while it is open. */
+  private window?: ChatTarget;
+
+  /** Show the chat in the separate window too (undefined = window closed). */
+  attachWindow(target: ChatTarget | undefined) {
+    this.window = target;
+    this.update();
+  }
+
+  /** A message from the separate window's page (same as from the panel). */
+  receive(m: unknown) {
+    if (m && typeof m === 'object' && typeof (m as FromView).type === 'string') this.onMessage(m as FromView);
+  }
+
+  /** Send to the panel and the window. */
+  private post(msg: unknown) {
+    void this.view?.webview.postMessage(msg);
+    this.window?.post(msg);
+  }
+
+  /** Send the latest state to the panel (and the window). */
   update() {
-    void this.view?.webview.postMessage({ type: 'state', state: this.deps.getState() });
+    const state = this.deps.getState();
+    void this.view?.webview.postMessage({ type: 'state', state: { ...state, floating: !!this.window } });
+    this.window?.post({ type: 'state', state: { ...state, win: this.deps.getWindowSettings() } });
   }
 
   /** Show the New group screen. */
   showNewGroup() {
-    void this.view?.webview.postMessage({ type: 'newGroup' });
+    this.post({ type: 'newGroup' });
+  }
+
+  /** The page for the separate window: the same page, with VS Code's colours added. */
+  windowHtml(theme: { css: string; bodyClass: string }): string {
+    return this.html(theme);
   }
 
   reveal() {
@@ -140,9 +188,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       case 'unlock':
         void this.deps.unlock(String(m.pin ?? '')).then((error) => {
-          void this.view?.webview.postMessage({ type: 'unlockResult', error });
+          this.post({ type: 'unlockResult', error });
           this.update();
         });
+        break;
+      case 'windowCmd':
+        if (m.cmd && typeof m.cmd === 'object') this.deps.windowCmd(m.cmd);
         break;
       case 'forgotPin':
         this.deps.forgotPin();
@@ -206,13 +257,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       case 'getImage':
         void this.deps.getImage(String(m.mid)).then((img) => {
-          if (img) void this.view?.webview.postMessage({ type: 'image', mid: m.mid, ...img });
+          if (img) this.post({ type: 'image', mid: m.mid, ...img });
         });
         break;
     }
   }
 
-  private html(): string {
+  private html(theme?: { css: string; bodyClass: string }): string {
     const nonce = randomBytes(16).toString('base64');
     const csp = `default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';`;
     return /* html */ `<!DOCTYPE html>
@@ -221,7 +272,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+${theme ? `<style nonce="${nonce}">${theme.css}</style>` : ''}
 <style nonce="${nonce}">
+  /* Separate window: the bar at the top, and the sidebar note */
+  #winBar { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px; flex: none;
+            border-bottom: 1px solid var(--vscode-widget-border, transparent); background: var(--vscode-editorWidget-background); }
+  #winBar input[type=range] { width: auto; flex: 1; min-width: 60px; padding: 0; accent-color: var(--vscode-button-background); }
+  #winBar label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+  #winBar input[type=checkbox] { width: auto; }
+  #winBar button { padding: 2px 8px; font-size: 12px; white-space: nowrap; }
+  #floatNote { align-items: center; justify-content: center; text-align: center; padding: 24px; gap: 10px; }
+  #floatNote .big { font-size: 34px; }
   html, body { height: 100%; }
   body { margin: 0; padding: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
          color: var(--vscode-foreground); display: flex; flex-direction: column; box-sizing: border-box; }
@@ -399,7 +460,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   #forgotLink { font-size: 12px; opacity: .75; cursor: pointer; text-decoration: underline; background: none; color: inherit; }
 ${ZONE_CSS}</style>
 </head>
-<body>
+<body${theme ? ` class="${theme.bodyClass}"` : ''}>
+  <div id="winBar" class="hidden">
+    <span title="How see-through the window is">◐</span>
+    <input id="winTrans" type="range" min="0" max="90" step="5" aria-label="Transparency" title="Transparency">
+    <span id="winTransVal" style="min-width:30px"></span>
+    <label title="Keep this window above other windows"><input id="winTop" type="checkbox"> 📌 On top</label>
+    <button id="winDock" class="secondary" title="Close this window and show the chat in VS Code again">⇲ Back to VS Code</button>
+  </div>
+  <section id="floatNote" class="hidden">
+    <div class="big">⧉</div>
+    <b>LAN Chess is open in its own window</b>
+    <div class="small muted">You can move it anywhere and make it see-through.</div>
+    <button id="floatShow">Show window</button>
+    <button id="floatDock" class="secondary">Bring back here</button>
+  </section>
   <div id="error" class="error hidden"></div>
 
   <!-- Locked -->
@@ -524,7 +599,7 @@ ${ZONE_HTML}
   }
   function show(s) {
     screen = s;
-    for (const id of ['list', 'chat', 'newGroup', 'zone', 'lockScreen']) $(id).classList.toggle('hidden', id !== s);
+    for (const id of ['list', 'chat', 'newGroup', 'zone', 'lockScreen', 'floatNote']) $(id).classList.toggle('hidden', id !== s);
   }
 
   // ── Chats list ──
@@ -807,6 +882,16 @@ ${ZONE_HTML}
 
   function render(scrollDown) {
     if (!state) return;
+    // Sidebar while the chat is in its own window: just a note.
+    if (state.floating) { show('floatNote'); return; }
+    if (screen === 'floatNote') show('list');
+    // Window bar (only in the separate window)
+    if (window.lanChessWindow && state.win) {
+      $('winBar').classList.remove('hidden');
+      if (document.activeElement !== $('winTrans')) $('winTrans').value = String(Math.round(state.win.transparency * 100));
+      $('winTransVal').textContent = $('winTrans').value + '%';
+      $('winTop').checked = !!state.win.onTop;
+    }
     if (state.lock) {
       // Locked: forget anything shown before, show only the PIN screen.
       if (screen !== 'lockScreen') {
@@ -970,6 +1055,19 @@ ${ZONE_HTML}
     e.preventDefault();
     addFiles(files);
   });
+
+  // ── Separate window bar ──
+  const winCmd = (cmd) => vscode.postMessage({ type: 'windowCmd', cmd });
+  let winTransTimer;
+  $('winTrans').addEventListener('input', () => {
+    $('winTransVal').textContent = $('winTrans').value + '%';
+    clearTimeout(winTransTimer);
+    winTransTimer = setTimeout(() => winCmd({ a: 'transparency', v: Number($('winTrans').value) / 100 }), 60);
+  });
+  $('winTop').onchange = () => winCmd({ a: 'onTop', v: $('winTop').checked });
+  $('winDock').onclick = () => winCmd({ a: 'dock' });
+  $('floatShow').onclick = () => winCmd({ a: 'show' });
+  $('floatDock').onclick = () => winCmd({ a: 'dock' });
 
   // ── Lock screen ──
   function tryUnlock() {

@@ -6,6 +6,7 @@ import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddress
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
+import { ChatWindow, themeCss } from './chatWindow';
 import { isValidPin, PinLock } from './pinLock';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
@@ -175,7 +176,67 @@ export async function activate(context: vscode.ExtensionContext) {
   const taskbarOn = () => config().get<boolean>('taskbar', true);
 
   /** Is the open chat in front of the user right now? */
-  const looking = () => !!openKey && !zoneOpen && view.isVisible() && vscode.window.state.focused;
+  const looking = () =>
+    !!openKey && !zoneOpen && ((view.isVisible() && vscode.window.state.focused) || (chatWindow.isOpen && chatWindow.focused));
+
+  // ── The chat in its own window (move it anywhere, make it see-through) ──
+  const WIN_BOUNDS_KEY = 'lanChess.windowBounds';
+  const winSettings = () => ({
+    transparency: Math.min(0.9, Math.max(0, config().get<number>('window.transparency', 0) / 100)),
+    onTop: config().get<boolean>('window.alwaysOnTop', true),
+  });
+  const chatWindow = new ChatWindow(context.extensionPath, dataDir, {
+    onMessage: (m) => view.receive(m),
+    onFocus: (focused) => {
+      if (focused) lastActive = Date.now();
+      update();
+    },
+    onBounds: (b) => void state.update(WIN_BOUNDS_KEY, b),
+    onClosed: () => view.attachWindow(undefined),
+  });
+  context.subscriptions.push({ dispose: () => chatWindow.close() });
+  const popOut = async () => {
+    if (chatWindow.isOpen) return chatWindow.show();
+    const theme = themeCss(vscode.window.activeColorTheme.kind);
+    const ws = winSettings();
+    await chatWindow.open(view.windowHtml(theme), {
+      ...ws,
+      bounds: state.get(WIN_BOUNDS_KEY),
+      bg: theme.bg,
+    });
+    if (chatWindow.isOpen) view.attachWindow({ post: (m) => chatWindow.post(m) });
+  };
+  const windowCmd = async (cmd: import('./chatView').WindowCmd) => {
+    switch (cmd.a) {
+      case 'transparency': {
+        const pct = Math.round(Math.min(0.9, Math.max(0, Number(cmd.v) || 0)) * 100);
+        await config().update('window.transparency', pct, vscode.ConfigurationTarget.Global);
+        break;
+      }
+      case 'onTop':
+        await config().update('window.alwaysOnTop', !!cmd.v, vscode.ConfigurationTarget.Global);
+        break;
+      case 'dock':
+        chatWindow.close();
+        view.reveal();
+        break;
+      case 'show':
+        chatWindow.show();
+        break;
+      case 'popout':
+        await popOut();
+        break;
+    }
+  };
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('lanChess.window')) {
+        const ws = winSettings();
+        chatWindow.settings(ws.transparency, ws.onTop);
+        update();
+      }
+    })
+  );
 
   // ── Zone: quiet on purpose, no notifications ──
   let zoneWas: string | undefined;
@@ -528,7 +589,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Auto-lock after some minutes away from the chat.
   const autoLockTimer = setInterval(() => {
-    if (view.isVisible() && vscode.window.state.focused) lastActive = Date.now();
+    if ((view.isVisible() && vscode.window.state.focused) || chatWindow.focused) lastActive = Date.now();
     const minutes = config().get<number>('autoLockMinutes', 5);
     if (lock.isEnabled() && unlocked() && minutes > 0 && Date.now() - lastActive > minutes * 60_000) lock.lock();
   }, 15_000);
@@ -547,6 +608,7 @@ export async function activate(context: vscode.ExtensionContext) {
         { id: 'name', label: '$(account) Change my name', description: getName() },
         { id: 'notify', label: '$(bell) Notifications', description: modeLabel[mode] ?? mode },
         { id: 'pin', label: '$(lock) PIN lock', description: lock.isEnabled() ? 'on' : 'off' },
+        { id: 'window', label: '$(multiple-windows) Separate window', description: chatWindow.isOpen ? 'open' : 'move it anywhere, see-through' },
         { id: 'ip', label: '$(plug) Add a person by IP address' },
         { id: 'clearAll', label: '$(trash) Delete all chats', description: 'all messages, on this computer' },
         { id: 'update', label: '$(sync) Check for updates', description: `you have ${myVersion}` },
@@ -554,6 +616,30 @@ export async function activate(context: vscode.ExtensionContext) {
       ],
       { title: 'LAN Chess: Profile & Settings' }
     );
+    if (pick?.id === 'window') {
+      const ws = winSettings();
+      const wPick = await vscode.window.showQuickPick(
+        [
+          { id: 'open', label: chatWindow.isOpen ? '$(window) Show the window' : '$(link-external) Open in separate window' },
+          { id: 'trans', label: '$(eye) Transparency', description: `${Math.round(ws.transparency * 100)}%` },
+          { id: 'top', label: ws.onTop ? '$(pinned) Stay on top: on' : '$(pin) Stay on top: off', description: 'click to change' },
+          ...(chatWindow.isOpen ? [{ id: 'dock', label: '$(close) Close the window (back to VS Code)' }] : []),
+        ],
+        { title: 'Separate window' }
+      );
+      if (wPick?.id === 'open') await popOut();
+      else if (wPick?.id === 'dock') await windowCmd({ a: 'dock' });
+      else if (wPick?.id === 'top') await windowCmd({ a: 'onTop', v: !ws.onTop });
+      else if (wPick?.id === 'trans') {
+        const levels = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];
+        const t = await vscode.window.showQuickPick(
+          levels.map((l) => ({ label: `${l}%`, description: l === 0 ? 'solid' : l >= 70 ? 'very see-through' : '', v: l })),
+          { title: 'How see-through the window is' }
+        );
+        if (t) await windowCmd({ a: 'transparency', v: t.v / 100 });
+      }
+      return;
+    }
     if (pick?.id === 'pin') {
       const pinPick = await vscode.window.showQuickPick(
         lock.isEnabled()
@@ -616,6 +702,8 @@ export async function activate(context: vscode.ExtensionContext) {
         : 'Wrong PIN.';
     },
     forgotPin: () => void forgotPin(),
+    windowCmd: (cmd) => void windowCmd(cmd),
+    getWindowSettings: winSettings,
     onActivity: () => {
       lastActive = Date.now();
     },
@@ -752,7 +840,7 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
     if (!mine && !m.system) {
       void notify(key, m);
-      if (taskbarOn() && !vscode.window.state.focused) taskbar.flash();
+      if (taskbarOn() && !vscode.window.state.focused && !chatWindow.focused) taskbar.flash();
     }
   });
 
@@ -761,6 +849,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('lanChess.open', () => view.reveal()),
     vscode.commands.registerCommand('lanChess.openChat', (key: string) => openChat(key)),
     vscode.commands.registerCommand('lanChess.lock', () => lockNow()),
+    vscode.commands.registerCommand('lanChess.popOut', () => popOut()),
     vscode.commands.registerCommand('lanChess.zone', () => {
       if (!unlocked()) return view.reveal();
       if (zoneOpen && view.isVisible()) return showZone(false);

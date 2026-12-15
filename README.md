@@ -87,6 +87,17 @@ Click **Zone** (before **＋ Group**). The Zone always opens on **games and room
 - The room runs on the computer of the person who created it. When that person leaves, the room closes for everyone.
 - Everyone who wants to play needs a version with the Zone. Older versions can still chat.
 
+## Separate window (move it anywhere, see-through)
+
+Click **⧉** at the top of the chat panel (or **⚙ → Separate window**). The chat opens in its own window that you can
+move and resize anywhere; it stays on top of other windows and remembers where it was.
+
+- The bar at the top of the window: **◐ transparency** slider (0–90%), **📌 On top**, and **⇲ Back to VS Code**.
+- Everything works there: chats, groups, files, the Zone and the PIN lock. The sidebar shows **Show window** and
+  **Bring back here** while it is open.
+- Settings: `lanChess.window.transparency` and `lanChess.window.alwaysOnTop`.
+- The window needs Electron. If vscode-media is installed, its copy is used; otherwise it is downloaded once.
+
 ## Files and images
 
 - **📎** shares files (up to 25 MB each). Others see a file card with **Save** → then **Open** or **Show in folder**.

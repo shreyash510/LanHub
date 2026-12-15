@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -97,6 +97,12 @@
         "title": "Lock Now",
         "category": "LAN Chess",
         "icon": "$(lock)"
+      },
+      {
+        "command": "lanChess.popOut",
+        "title": "Open in Separate Window",
+        "category": "LAN Chess",
+        "icon": "$(link-external)"
       }
     ],
     "keybindings": [
@@ -133,6 +139,11 @@
           "command": "lanChess.lock",
           "when": "view == lanChess.chat && lanChess.pinEnabled && lanChess.unlocked",
           "group": "navigation@9"
+        },
+        {
+          "command": "lanChess.popOut",
+          "when": "view == lanChess.chat",
+          "group": "navigation@2"
         }
       ]
     },
@@ -177,6 +188,18 @@
           "minimum": 0,
           "maximum": 240,
           "description": "With a PIN set: lock LAN Chess after this many minutes away from the chat (0 = only when VS Code starts or you click the lock)."
+        },
+        "lanChess.window.transparency": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 90,
+          "description": "How see-through the separate chat window is, in percent (0 = solid)."
+        },
+        "lanChess.window.alwaysOnTop": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep the separate chat window above other windows."
         }
       }
     }
