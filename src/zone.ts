@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'crypto';
 import { Color, End, findEnd, inCheck, legalMoves, Move, moveText, other, play, Position, positionKey, START } from './chess';
+import { DONE, LUDO_NAMES, ludoMove, movable, nextSeat, YARD } from './ludo';
 import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner } from './ttt';
 
 /**
@@ -16,15 +17,47 @@ import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner
 export const MAX_ROOM_TEXT = 500;
 
 /** The games of the Zone. Rooms from before games existed are chess. */
-export type GameId = 'chess' | 'ttt';
-export const isGame = (g: unknown): g is GameId => g === 'chess' || g === 'ttt';
-export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe' };
+export type GameId = 'chess' | 'ttt' | 'ludo';
+export const isGame = (g: unknown): g is GameId => g === 'chess' || g === 'ttt' || g === 'ludo';
+export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo' };
+
+/** Ludo in a room (2–4 players). Seats: 0 Red, 1 Green, 2 Yellow, 3 Blue. */
+export interface LudoState {
+  seats: (Person | null)[];
+  /** Pieces of each seat (empty for a free seat); see ludo.ts for the numbers. */
+  pieces: number[][];
+  turn: number;
+  /** The roll waiting for a move (0 = roll first). */
+  dice: number;
+  sixes: number;
+  /** Last roll and who rolled it, for the screen. */
+  last: number;
+  lastBy: number;
+  again: number[];
+}
+
+/** What the people in a Ludo room see. */
+export interface LudoView {
+  seats: (Seat | null)[];
+  pieces: number[][];
+  turn: number;
+  dice: number;
+  last: number;
+  lastBy: number;
+  /** Pieces the player whose turn it is can move with this roll. */
+  movable: number[];
+  again: number[];
+}
 const MAX_ROOM_CHAT = 100;
 
 /** What a person can ask for. */
 export type ZoneAction =
   /** `side`: chess White/Black, or in tic-tac-toe X (w, starts) / O (b). */
-  | { a: 'create'; side: 'w' | 'b' | 'random'; game?: GameId }
+  | { a: 'create'; side: 'w' | 'b' | 'random' | '0' | '1' | '2' | '3'; game?: GameId }
+  /** Ludo: start once 2 or more players are in. */
+  | { a: 'start' }
+  /** Ludo: roll the dice. */
+  | { a: 'roll' }
   /** Take the free seat, or watch when both seats are taken. */
   | { a: 'join'; id: string }
   | { a: 'leave' }
@@ -76,6 +109,7 @@ export interface RoomView {
   game: GameId;
   /** Tic-tac-toe: the three squares in a row that won. */
   line?: number[];
+  ludo?: LudoView;
   state: RoomStage;
   w?: Seat;
   b?: Seat;
@@ -119,6 +153,7 @@ export interface Room {
   game?: GameId;
   /** Tic-tac-toe board. */
   ttt?: string;
+  lu?: LudoState;
   state: RoomStage;
   w?: Person;
   b?: Person;
@@ -135,6 +170,9 @@ export interface Room {
 }
 
 export class Zone {
+  /** Ludo dice (tests can set fixed rolls). */
+  rollDice: () => number = () => randomInt(1, 7);
+
   /** The room I own, if any. */
   private room?: Room;
 
@@ -154,6 +192,26 @@ export class Zone {
 
   create(name: string, side: unknown, game: unknown = 'chess') {
     if (this.room) return;
+    if (game === 'ludo') {
+      const seat = ['0', '1', '2', '3'].includes(String(side)) ? Number(side) : randomInt(4);
+      const seats: (Person | null)[] = [null, null, null, null];
+      seats[seat] = { id: this.owner, name };
+      this.room = {
+        id: randomBytes(8).toString('hex'),
+        name: `${name}'s room`,
+        game: 'ludo',
+        state: 'waiting',
+        watch: [],
+        pos: START,
+        keys: [],
+        moves: [],
+        again: [],
+        chat: [],
+        lines: 0,
+        lu: { seats, pieces: [[], [], [], []], turn: seat, dice: 0, sixes: 0, last: 0, lastBy: seat, again: [] },
+      };
+      return;
+    }
     const color: Color = side === 'w' || side === 'b' ? side : randomInt(2) ? 'w' : 'b';
     this.room = {
       id: randomBytes(8).toString('hex'),
@@ -186,6 +244,8 @@ export class Zone {
       if (text) this.addLine(room, text, { id, name });
       return;
     }
+
+    if (room.game === 'ludo') return this.ludoAct(room, id, name, action);
 
     // Only players from here on.
     const me: Color | undefined = room.w?.id === id ? 'w' : room.b?.id === id ? 'b' : undefined;
@@ -248,9 +308,9 @@ export class Zone {
         name: r.name,
         game: r.game ?? 'chess',
         state: r.state,
-        players: [r.w, r.b].filter((p): p is Person => !!p).map((p) => p.name),
+        players: (r.lu ? r.lu.seats : [r.w, r.b]).filter((p): p is Person => !!p).map((p) => p.name),
         watching: r.watch.length,
-        open: !r.w || !r.b,
+        open: r.lu ? r.state !== 'playing' && r.lu.seats.includes(null) : !r.w || !r.b,
       }
     );
   }
@@ -259,7 +319,7 @@ export class Zone {
 
   private people(): Person[] {
     const r = this.room;
-    return r ? [r.w, r.b, ...r.watch].filter((p): p is Person => !!p) : [];
+    return r ? [r.w, r.b, ...(r.lu?.seats ?? []), ...r.watch].filter((p): p is Person => !!p) : [];
   }
 
   private person(id: string): Person | undefined {
@@ -267,6 +327,7 @@ export class Zone {
   }
 
   private enter(room: Room, p: Person) {
+    if (room.lu) return this.ludoEnter(room, room.lu, p);
     if (room.w?.id === p.id || room.b?.id === p.id) return;
     const free: Color | undefined = !room.w ? 'w' : !room.b ? 'b' : undefined;
     const wasWatching = room.watch.some((x) => x.id === p.id);
@@ -341,6 +402,14 @@ export class Zone {
   }
 
   private remove(room: Room, id: string, how: string) {
+    if (room.lu && id !== this.owner) {
+      const name = this.person(id)?.name ?? '';
+      const s = room.lu.seats.findIndex((x) => x?.id === id);
+      if (s >= 0) this.ludoOut(room, room.lu, s, `${name} ${how}`);
+      room.watch = room.watch.filter((x) => x.id !== id);
+      this.addLine(room, `${name} ${how}.`);
+      return;
+    }
     const seat: Color | undefined = room.w?.id === id ? 'w' : room.b?.id === id ? 'b' : undefined;
     const name = this.person(id)?.name ?? '';
     if (id === this.owner) {
@@ -365,6 +434,131 @@ export class Zone {
     this.addLine(room, `${name} ${how}.`);
   }
 
+  // ───────────────────────────── Ludo ─────────────────────────────
+
+  private ludoEnter(room: Room, lu: LudoState, p: Person) {
+    if (lu.seats.some((x) => x?.id === p.id)) return;
+    const free = lu.seats.indexOf(null);
+    if (room.state === 'playing' || free < 0) {
+      if (room.watch.some((x) => x.id === p.id)) return;
+      room.watch.push(p);
+      this.addLine(room, `${p.name} is watching.`);
+      return;
+    }
+    room.watch = room.watch.filter((x) => x.id !== p.id);
+    lu.seats[free] = p;
+    lu.again = [];
+    this.addLine(room, `${p.name} joined as ${LUDO_NAMES[free]}.`);
+    // Four players: start right away.
+    if (room.state === 'waiting' && !lu.seats.includes(null)) this.ludoStart(room, lu);
+  }
+
+  private ludoAct(room: Room, id: string, name: string, action: ZoneAction) {
+    const lu = room.lu!;
+    const seat = lu.seats.findIndex((x) => x?.id === id);
+    if (seat < 0) return;
+    const players = lu.seats.filter(Boolean).length;
+    switch (action.a) {
+      case 'start':
+        if (room.state === 'waiting' && players >= 2) this.ludoStart(room, lu);
+        break;
+      case 'again':
+        if (room.state !== 'over' || players < 2 || lu.again.includes(seat)) return;
+        lu.again.push(seat);
+        if (lu.seats.every((x, i) => !x || lu.again.includes(i))) this.ludoStart(room, lu);
+        break;
+      case 'resign':
+        if (room.state === 'playing') {
+          // Gives up: out of this game, but stays in the room to watch.
+          const p = lu.seats[seat]!;
+          this.ludoOut(room, lu, seat, `${name} gave up`);
+          room.watch.push(p);
+          this.addLine(room, `${name} gave up.`);
+        }
+        break;
+      case 'roll':
+        if (room.state === 'playing' && lu.turn === seat && lu.dice === 0) this.ludoRoll(room, lu, seat);
+        break;
+      case 'move':
+        if (room.state === 'playing' && lu.turn === seat && lu.dice > 0 && action.n === room.moves.length) {
+          this.ludoMovePiece(room, lu, seat, action.from);
+        }
+        break;
+    }
+  }
+
+  private ludoStart(room: Room, lu: LudoState) {
+    room.state = 'playing';
+    room.result = undefined;
+    room.moves = [];
+    lu.pieces = lu.seats.map((x) => (x ? [YARD, YARD, YARD, YARD] : []));
+    lu.turn = lu.seats.findIndex(Boolean);
+    lu.dice = 0;
+    lu.sixes = 0;
+    lu.last = 0;
+    lu.lastBy = lu.turn;
+    lu.again = [];
+    this.addLine(room, `New game. ${lu.seats[lu.turn]!.name} (${LUDO_NAMES[lu.turn]}) starts. Roll a 6 to bring a piece out.`);
+  }
+
+  private ludoRoll(room: Room, lu: LudoState, seat: number) {
+    const d = this.rollDice();
+    lu.last = d;
+    lu.lastBy = seat;
+    lu.sixes = d === 6 ? lu.sixes + 1 : 0;
+    room.moves.push(`${LUDO_NAMES[seat]} ${d}`);
+    if (lu.sixes === 3) {
+      this.addLine(room, `${lu.seats[seat]!.name} rolled three 6s in a row, so the turn passes.`);
+      return this.ludoPass(lu);
+    }
+    if (!movable(lu.pieces[seat], d).length) return this.ludoPass(lu); // no move possible
+    lu.dice = d;
+  }
+
+  private ludoMovePiece(room: Room, lu: LudoState, seat: number, piece: number) {
+    const dice = lu.dice;
+    const r = ludoMove(lu.pieces, seat, piece, dice);
+    if (!r) return;
+    lu.pieces = r.pieces;
+    lu.dice = 0;
+    room.moves.push(`${LUDO_NAMES[seat]} moved`);
+    const me = lu.seats[seat]!.name;
+    for (const s of r.caught) this.addLine(room, `${me} sent a ${LUDO_NAMES[s]} piece back home.`);
+    if (r.won) {
+      room.state = 'over';
+      room.result = { text: `${me} (${LUDO_NAMES[seat]}) won: all four pieces home.` };
+      lu.again = [];
+      this.addLine(room, room.result.text);
+      return;
+    }
+    // A 6, catching someone, or reaching the middle: roll again.
+    if (dice === 6 || r.caught.length || r.home) return;
+    this.ludoPass(lu);
+  }
+
+  private ludoPass(lu: LudoState) {
+    lu.dice = 0;
+    lu.sixes = 0;
+    lu.turn = nextSeat(lu.pieces.map((list) => list.length > 0), lu.turn);
+  }
+
+  /** A player leaves the game (left the room, or gave up). */
+  private ludoOut(room: Room, lu: LudoState, seat: number, why: string) {
+    lu.seats[seat] = null;
+    lu.again = lu.again.filter((x) => x !== seat);
+    if (room.state !== 'playing') return;
+    lu.pieces[seat] = [];
+    const left = lu.pieces.map((list, i) => (list.length ? i : -1)).filter((i) => i >= 0);
+    if (left.length < 2) {
+      room.state = 'over';
+      const winner = left.length ? lu.seats[left[0]] : undefined;
+      room.result = { text: winner ? `${winner.name} (${LUDO_NAMES[left[0]]}) won: ${why}.` : 'The game was stopped.' };
+      this.addLine(room, room.result.text);
+      return;
+    }
+    if (lu.turn === seat) this.ludoPass(lu);
+  }
+
   private addLine(room: Room, text: string, by?: Person) {
     room.chat.push({ n: ++room.lines, from: by?.id ?? '', name: by?.name ?? '', text, time: Date.now() });
     if (room.chat.length > MAX_ROOM_CHAT) room.chat.shift();
@@ -375,6 +569,34 @@ export class Zone {
     const r = this.room;
     if (!r) return undefined;
     const seat = (p?: Person): Seat | undefined => p && { id: p.id, name: p.name, online: p.offAt === undefined };
+    if (r.lu) {
+      const lu = r.lu;
+      return {
+        id: r.id,
+        name: r.name,
+        game: 'ludo',
+        state: r.state,
+        watchers: r.watch.map((p) => p.name),
+        board: '',
+        turn: 'w',
+        check: false,
+        moves: r.moves,
+        legal: [],
+        again: [],
+        result: r.result,
+        chat: r.chat,
+        ludo: {
+          seats: lu.seats.map((p) => (p ? seat(p)! : null)),
+          pieces: lu.pieces,
+          turn: lu.turn,
+          dice: lu.dice,
+          last: lu.last,
+          lastBy: lu.lastBy,
+          movable: r.state === 'playing' && lu.dice > 0 ? movable(lu.pieces[lu.turn], lu.dice) : [],
+          again: lu.again,
+        },
+      };
+    }
     if (r.game === 'ttt') {
       const board = r.ttt ?? TTT_EMPTY;
       return {
@@ -439,7 +661,7 @@ export function cleanView(x: unknown): RoomView | undefined {
   const r = x as RoomView;
   if (!r || !isRoomId(r.id) || !isStage(r.state)) return undefined;
   const game: GameId = isGame(r.game) ? r.game : 'chess';
-  const boardOk = game === 'ttt' ? /^[XO.]{9}$/ : /^[KQRBNPkqrbnp.]{64}$/;
+  const boardOk = game === 'ludo' ? /^$/ : game === 'ttt' ? /^[XO.]{9}$/ : /^[KQRBNPkqrbnp.]{64}$/;
   if (typeof r.board !== 'string' || !boardOk.test(r.board)) return undefined;
   if (![r.watchers, r.moves, r.legal, r.again, r.chat].every(Array.isArray)) return undefined;
   const size = game === 'ttt' ? 9 : 64;
@@ -452,6 +674,7 @@ export function cleanView(x: unknown): RoomView | undefined {
     name: short(r.name),
     game,
     line: Array.isArray(r.line) && r.line.length === 3 && r.line.every(isSquare) ? r.line : undefined,
+    ludo: game === 'ludo' ? cleanLudo(r.ludo) : undefined,
     state: r.state,
     w: seat(r.w),
     b: seat(r.b),
@@ -478,6 +701,24 @@ export function cleanView(x: unknown): RoomView | undefined {
         text: String(l.text ?? '').slice(0, MAX_ROOM_TEXT),
         time: Number(l.time) || 0,
       })),
+  };
+}
+
+function cleanLudo(x: unknown): LudoView | undefined {
+  const l = x as LudoView;
+  if (!l || !Array.isArray(l.seats) || l.seats.length !== 4 || !Array.isArray(l.pieces) || l.pieces.length !== 4) return undefined;
+  const int = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi;
+  if (!l.pieces.every((list) => Array.isArray(list) && (list.length === 0 || list.length === 4) && list.every((q) => int(q, YARD, DONE)))) return undefined;
+  if (!int(l.turn, 0, 3) || !int(l.dice, 0, 6) || !int(l.last, 0, 6) || !int(l.lastBy, 0, 3)) return undefined;
+  return {
+    seats: l.seats.map((s) => (s && typeof s.id === 'string' ? { id: s.id, name: short(s.name), online: s.online === true } : null)),
+    pieces: l.pieces.map((list) => [...list]),
+    turn: l.turn,
+    dice: l.dice,
+    last: l.last,
+    lastBy: l.lastBy,
+    movable: Array.isArray(l.movable) ? l.movable.filter((i) => int(i, 0, 3)) : [],
+    again: Array.isArray(l.again) ? l.again.filter((i) => int(i, 0, 3)) : [],
   };
 }
 

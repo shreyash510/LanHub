@@ -1575,7 +1575,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   }
 
   /** Open a room. Everyone on the network sees it. */
-  createRoom(side: 'w' | 'b' | 'random', game: GameId = 'chess') {
+  createRoom(side: string, game: GameId = 'chess') {
     if (!this.running || this.joined || this.zone.info()) return;
     this.zoneNote = undefined;
     this.zone.create(this.store.me.name, side, isGame(game) ? game : 'chess');

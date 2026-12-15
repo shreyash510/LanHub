@@ -186,13 +186,14 @@ export async function activate(context: vscode.ExtensionContext) {
     const line = r?.chat[r.chat.length - 1];
     const now = JSON.stringify(
       r
-        ? [r.id, r.state, r.moves.length, r.drawBy, line?.n]
+        ? [r.id, r.state, r.moves.length, r.drawBy, line?.n, r.ludo?.turn, r.ludo?.dice]
         : z.rooms.filter((x) => x.open).map((x) => x.id).sort()
     );
     if (now !== zoneWas) {
       zoneWas = now;
       if (r) {
-        const myTurn = r.state === 'playing' && r[r.turn]?.id === me;
+        const myTurn =
+          r.state === 'playing' && (r.ludo ? r.ludo.seats[r.ludo.turn]?.id === me : r[r.turn]?.id === me);
         const drawOffer = !!r.drawBy && r[r.drawBy]?.id !== me && (r.w?.id === me || r.b?.id === me);
         if (myTurn || drawOffer || (!!line && line.from !== me)) zoneDot = true;
       } else {

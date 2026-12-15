@@ -57,13 +57,19 @@ Hover a message and click **☺**, then pick 👍 ❤️ 😂 😮 😢 🙏. Re
 (hover to see who). One reaction per person: pick another to change it, the same one again to take it away.
 You get a notification when someone reacts to your message.
 
-## Zone (chess and tic-tac-toe)
+## Zone (chess, tic-tac-toe and Ludo)
 
 Click **Zone** (before **＋ Group**). The Zone always opens on **games and rooms**, never straight on a board:
 
-- **Games:** ♞ **Chess** and # **Tic-tac-toe**. Click a game to see its rooms.
+- **Games:** ♞ **Chess**, # **Tic-tac-toe** and ⚄ **Ludo**. Click a game to see its rooms.
 - **Tic-tac-toe:** X goes first; three in a row wins; a full board is a draw. Click an empty square to play.
   **Play again** swaps who is X. (No draw offers: a full board is already a draw.)
+- **Ludo (2 to 4 players):** pick Red, Green, Yellow or Blue. Up to 4 people join; anyone in the room clicks
+  **Start game** once 2 or more are in (it starts by itself with 4). Click **🎲 Roll**; you need a **6** to bring a
+  piece out. A 6, catching someone or reaching the middle gives another roll; three 6s in a row end your turn.
+  Landing on someone sends their piece home (not on ★ or start squares). You need the exact number to reach the
+  middle. First with all 4 pieces home wins. Your pieces that can move are ringed: click one. No possible move:
+  the turn passes by itself. The dice are rolled on the room owner's computer.
 - **Your game:** if you are in a room, a card shows it (for example "Your turn") with **Open**.
 - **←** on the board goes back to games and rooms; **←** there goes back to your chats.
 - **Create a room:** pick the **game** and your **color** in the dropdowns, then **Create room**. Everyone on the

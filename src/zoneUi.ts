@@ -80,6 +80,32 @@ export const ZONE_CSS = /* css */ `
   #zTBoard button.last { background: color-mix(in srgb, var(--ink) 8%, var(--paper)); }
   #zTBoard button.win { background: color-mix(in srgb, var(--ink) 24%, var(--paper)); font-weight: 600; }
   #zTBoard button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  /* Ludo: the four colours are muted and mixed with the theme */
+  #zone { --lr: color-mix(in srgb, #d0453f 70%, var(--paper)); --lg: color-mix(in srgb, #3f9e5c 70%, var(--paper));
+          --ly: color-mix(in srgb, #d6a91c 72%, var(--paper)); --lb: color-mix(in srgb, #3f74c4 70%, var(--paper)); }
+  #zLBoard { flex: none; align-self: center; width: min(100%, max(240px, calc(100vh - 300px))); aspect-ratio: 1;
+             display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); grid-template-rows: repeat(15, minmax(0, 1fr)); box-sizing: border-box; max-width: 100%;
+             border: 1px solid var(--line); border-radius: 4px; overflow: hidden; container-type: inline-size; user-select: none; margin: 4px 0; }
+  #zLBoard div { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; }
+  #zLBoard .tr { background: var(--paper); box-shadow: inset 0 0 0 .5px var(--line); }
+  #zLBoard .c0 { background: var(--lr); } #zLBoard .c1 { background: var(--lg); }
+  #zLBoard .c2 { background: var(--ly); } #zLBoard .c3 { background: var(--lb); }
+  #zLBoard .yard { opacity: .9; }
+  #zLBoard .spot { background: var(--paper); border-radius: 50%; margin: 8%; box-shadow: inset 0 0 0 1px var(--line); }
+  #zLBoard .star::before { content: '\\2605'; position: absolute; font-size: 4.2cqw; opacity: .45; color: var(--ink); }
+  #zLBoard .mid { background: color-mix(in srgb, var(--ink) 12%, var(--paper)); }
+  #zLBoard .can { cursor: pointer; }
+  .lp { width: 70%; height: 70%; border-radius: 50%; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--ink) 75%, var(--paper));
+        box-shadow: 0 1px 2px rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center;
+        font-size: 3cqw; font-weight: 700; color: var(--paper); z-index: 1; }
+  .lp.p0 { background: #d0453f; } .lp.p1 { background: #3f9e5c; } .lp.p2 { background: #d6a91c; } .lp.p3 { background: #3f74c4; }
+  .lp.go { outline: 2px solid var(--ink); outline-offset: 1px; animation: lpPulse 1s ease-in-out infinite; }
+  @keyframes lpPulse { 50% { transform: scale(1.15); } }
+  #zLPlayers { flex: none; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 1px; font-size: 12px; }
+  #zLPlayers span.pl { display: inline-flex; align-items: center; gap: 5px; }
+  #zLPlayers .dot { width: 10px; height: 10px; border-radius: 50%; }
+  #zLPlayers .now { font-weight: 700; text-decoration: underline; }
+  .zdie { font-size: 22px; line-height: 1; vertical-align: middle; margin-right: 4px; }
   .zmark { flex: none; width: 14px; text-align: center; font-weight: 700; font-size: 12px; }
   #zPromo { display: flex; align-items: center; gap: 6px; padding: 6px 0 0; font-size: 12px; }
   #zPromo button { padding: 2px 9px; font-size: 17px; line-height: 1.2; }
@@ -123,6 +149,8 @@ export const ZONE_HTML = /* html */ `
       <div id="zTop" class="zseat"></div>
       <div id="zBoard"></div>
       <div id="zTBoard" class="hidden"></div>
+      <div id="zLPlayers" class="hidden"></div>
+      <div id="zLBoard" class="hidden"></div>
       <div id="zPromo" class="hidden"></div>
       <div id="zBottom" class="zseat"></div>
       <div id="zMoves"></div>
@@ -154,6 +182,8 @@ export const ZONE_JS = String.raw`
       sides: [['random', 'Any color'], ['w', 'White'], ['b', 'Black']] },
     { id: 'ttt', name: 'Tic-tac-toe', icon: '#', about: '2 players · three in a row wins',
       sides: [['random', 'X or O'], ['w', 'X (goes first)'], ['b', 'O']] },
+    { id: 'ludo', name: 'Ludo', icon: '\u2684', about: '2 to 4 players · roll the dice and race home',
+      sides: [['random', 'Any color'], ['0', 'Red'], ['1', 'Green'], ['2', 'Yellow'], ['3', 'Blue']] },
   ];
   /** The color / mark choices of the picked game. */
   function zSides() {
@@ -184,7 +214,10 @@ export const ZONE_JS = String.raw`
     zTCells.push(b); $('zTBoard').appendChild(b);
   }
   const zAct = (act) => vscode.postMessage({ type: 'zoneAct', act });
-  const zColor = (r) => (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
+  const zColor = (r) => r.ludo ? (zLudoSeat(r) >= 0 ? 'p' : null)
+    : (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
+  /** My seat in a Ludo room (0 Red … 3 Blue), or -1. */
+  const zLudoSeat = (r) => r.ludo ? r.ludo.seats.findIndex((x) => x && x.id === state.me.id) : -1;
   const zSquareName = (i) => 'abcdefgh'[i % 8] + (8 - (i >> 3));
 
   // The 64 squares are made once, so dragging a piece is never interrupted.
@@ -266,6 +299,14 @@ export const ZONE_JS = String.raw`
       (r.watchers.length ? (me ? '' : ' · ') + 'Watching: ' + r.watchers.join(', ') : '');
     $('zLeave').textContent = zAsk === 'leave' ? 'Sure? Leave' : 'Leave';
 
+    const ludo = !!r.ludo;
+    $('zLBoard').classList.toggle('hidden', !ludo);
+    $('zLPlayers').classList.toggle('hidden', !ludo);
+    $('zTop').classList.toggle('hidden', ludo);
+    $('zBottom').classList.toggle('hidden', ludo);
+    $('zMoves').classList.toggle('hidden', ludo);
+    if (ludo) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderLudo(r); }
+    else {
     zSeat($('zTop'), r, me === 'b' ? 'w' : 'b');
     zSeat($('zBottom'), r, me === 'b' ? 'b' : 'w');
 
@@ -353,6 +394,7 @@ export const ZONE_JS = String.raw`
     }
     if (!me && (!r.w || !r.b)) add('Take the free place', () => zAct({ a: 'join', id: r.id }), true);
 
+    }
     // Room chat
     const newest = r.chat[r.chat.length - 1];
     const last = newest ? r.id + ':' + newest.n : '';
@@ -371,6 +413,135 @@ export const ZONE_JS = String.raw`
       if (zStick) box.scrollTop = box.scrollHeight;
     } else if (!last) $('zLines').textContent = '';
     $('zSend').disabled = !z.online;
+  }
+
+  // ── Ludo ──
+  const LUDO_NAMES = ['Red', 'Green', 'Yellow', 'Blue'];
+  const DIE = ['', '\u2680', '\u2681', '\u2682', '\u2683', '\u2684', '\u2685'];
+  // The 52 squares of the track, as [row, col] on a 15 x 15 board, starting at Red's start.
+  const L_TRACK = [[6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],[1,8],[2,8],[3,8],[4,8],[5,8],
+    [6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],[8,13],[8,12],[8,11],[8,10],[8,9],[9,8],[10,8],[11,8],[12,8],[13,8],
+    [14,8],[14,7],[14,6],[13,6],[12,6],[11,6],[10,6],[9,6],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0],[7,0],[6,0]];
+  const L_START = [0, 13, 26, 39];
+  const L_STARS = [8, 21, 34, 47];
+  // Each colour's own path to the middle (places 51–55) and its spot in the middle (56).
+  const L_HOME = [
+    [[7,1],[7,2],[7,3],[7,4],[7,5]], [[1,7],[2,7],[3,7],[4,7],[5,7]],
+    [[7,13],[7,12],[7,11],[7,10],[7,9]], [[13,7],[12,7],[11,7],[10,7],[9,7]],
+  ];
+  const L_DONE = [[7,6],[6,7],[7,8],[8,7]];
+  const L_YARD = [[0,0],[0,9],[9,9],[9,0]];
+  const L_SPOTS = [[1,1],[1,4],[4,1],[4,4]];
+  /** Where a piece is drawn: [row, col]. */
+  function lCell(seat, piece, p) {
+    if (p < 0) { const [r0, c0] = L_YARD[seat], [dr, dc] = L_SPOTS[piece]; return [r0 + dr, c0 + dc]; }
+    if (p <= 50) return L_TRACK[(L_START[seat] + p) % 52];
+    if (p <= 55) return L_HOME[seat][p - 51];
+    return L_DONE[seat];
+  }
+  // Board squares, made once.
+  const lCells = [];
+  {
+    const kind = Array.from({ length: 225 }, () => 'blank');
+    const key = (rc) => rc[0] * 15 + rc[1];
+    for (let s = 0; s < 4; s++) {
+      const [r0, c0] = L_YARD[s];
+      for (let r = 0; r < 6; r++) for (let c = 0; c < 6; c++) kind[(r0 + r) * 15 + c0 + c] = 'c' + s + ' yard';
+      for (const [dr, dc] of L_SPOTS) kind[(r0 + dr) * 15 + c0 + dc] = 'spot';
+      for (const rc of L_HOME[s]) kind[key(rc)] = 'c' + s;
+    }
+    L_TRACK.forEach((rc, i) => { kind[key(rc)] = 'tr' + (L_STARS.includes(i) ? ' star' : ''); });
+    L_START.forEach((i, s) => { kind[key(L_TRACK[i])] = 'c' + s + ' star'; });
+    for (let r = 6; r <= 8; r++) for (let c = 6; c <= 8; c++) kind[r * 15 + c] = 'mid';
+    L_DONE.forEach((rc, s) => { kind[key(rc)] = 'c' + s; });
+    for (let i = 0; i < 225; i++) {
+      const d = el('div');
+      d.dataset.base = kind[i] === 'blank' ? '' : kind[i];
+      d.className = d.dataset.base;
+      d.onclick = () => lClick(i);
+      lCells.push(d); $('zLBoard').appendChild(d);
+    }
+  }
+  let lTargets = new Map(); // cell → piece to move
+  function lClick(i) {
+    const r = state.zone.room;
+    if (!r || !r.ludo || !lTargets.has(i)) return;
+    const piece = lTargets.get(i);
+    zAct({ a: 'move', from: piece, to: piece, n: r.moves.length });
+    lTargets = new Map();
+  }
+
+  function renderLudo(r) {
+    const z = state.zone, L = r.ludo, mine = zLudoSeat(r);
+    // Players
+    const pl = $('zLPlayers'); pl.textContent = '';
+    L.seats.forEach((s, i) => {
+      if (!s) return;
+      const span = el('span', 'pl' + (r.state === 'playing' && L.turn === i ? ' now' : ''));
+      const dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px';
+      span.append(dot, (s.id === state.me.id ? 'You' : s.name) + (s.online ? '' : ' (reconnecting…)'));
+      if (r.state === 'playing' && !L.pieces[i].length) span.append(' (out)');
+      pl.appendChild(span);
+    });
+    // Board: clear, then draw the pieces
+    for (const d of lCells) { d.className = d.dataset.base; d.textContent = ''; }
+    const myTurn = r.state === 'playing' && L.turn === mine && L.dice > 0 && z.online;
+    lTargets = new Map();
+    const at = new Map();
+    L.pieces.forEach((list, seat) => list.forEach((p, piece) => {
+      const [row, col] = lCell(seat, piece, p);
+      const i = row * 15 + col;
+      if (!at.has(i)) at.set(i, []);
+      at.get(i).push({ seat, piece });
+      if (myTurn && seat === mine && L.movable.includes(piece) && !lTargets.has(i)) lTargets.set(i, piece);
+    }));
+    for (const [i, list] of at) {
+      const cell = lCells[i];
+      // Show one piece per colour on a square, with a number when there are more.
+      const bySeat = new Map();
+      for (const x of list) bySeat.set(x.seat, (bySeat.get(x.seat) || 0) + 1);
+      for (const [seat, n] of bySeat) {
+        const tok = el('span', 'lp p' + seat + (lTargets.has(i) && seat === mine ? ' go' : ''), n > 1 ? String(n) : '');
+        tok.title = LUDO_NAMES[seat] + (n > 1 ? ' × ' + n : '');
+        if (bySeat.size > 1) { tok.style.width = tok.style.height = '48%'; }
+        cell.appendChild(tok);
+      }
+      if (lTargets.has(i)) cell.classList.add('can');
+    }
+
+    // What is going on
+    const who = (i) => (L.seats[i] ? (L.seats[i].id === state.me.id ? 'You' : L.seats[i].name) + ' (' + LUDO_NAMES[i] + ')' : LUDO_NAMES[i]);
+    const players = L.seats.filter(Boolean).length;
+    let info = '';
+    if (r.state === 'waiting') info = players < 2 ? 'Waiting for players (2 to 4). Everyone on the network can see this room.'
+      : players + ' players are in. Start when everyone is here (up to 4).';
+    else if (r.state === 'over') info = r.result ? r.result.text : 'Game over.';
+    else {
+      const lastRoll = L.last ? who(L.lastBy) + ' rolled ' + L.last : '';
+      if (L.turn === mine) info = L.dice ? 'You rolled ' + L.dice + '. Click a highlighted piece.' : 'Your turn. Roll the dice.' + (lastRoll ? ' (' + lastRoll + ')' : '');
+      else info = who(L.turn) + "'s turn." + (lastRoll ? ' ' + lastRoll + '.' : '');
+    }
+    const box = $('zInfo'); box.textContent = '';
+    const shown = r.state === 'playing' ? (L.dice || L.last) : 0;
+    if (shown) box.appendChild(el('span', 'zdie', DIE[shown] + '\uFE0E'));
+    box.append(info);
+
+    // Buttons
+    const acts = $('zActs'); acts.textContent = '';
+    const add = (label, fn, main, off) => {
+      const b = el('button', 'secondary' + (main ? ' main' : ''), label);
+      b.onclick = fn; b.disabled = !!off || !z.online; acts.appendChild(b);
+    };
+    if (r.state === 'waiting' && mine >= 0) add('Start game', () => zAct({ a: 'start' }), true, players < 2);
+    if (r.state === 'playing' && mine >= 0) {
+      if (L.turn === mine && !L.dice) add('\uD83C\uDFB2 Roll', () => zAct({ a: 'roll' }), true);
+      add(zAsk === 'resign' ? 'Sure? Give up' : 'Give up', () => zSure('resign', { a: 'resign' }));
+    }
+    if (r.state === 'over' && mine >= 0) {
+      const ready = L.again.includes(mine);
+      add(ready ? 'Waiting for the others…' : 'Play again', () => zAct({ a: 'again' }), true, ready || players < 2);
+    }
+    if (mine < 0 && r.state !== 'playing' && L.seats.includes(null)) add('Take a free place', () => zAct({ a: 'join', id: r.id }), true);
   }
 
   function zSeat(box, r, c) {
@@ -396,7 +567,8 @@ export const ZONE_JS = String.raw`
     let what = me ? 'You are playing' : 'You are watching';
     if (r.state === 'waiting') what = 'Waiting for someone to join';
     else if (r.state === 'over') what = r.result ? r.result.text : 'Game over';
-    else if (me && r.turn === me) what = 'Your turn' + (r.check ? ' · check' : '');
+    else if (r.ludo && r.state === 'playing' && r.ludo.turn === zLudoSeat(r)) what = 'Your turn';
+    else if (me && !r.ludo && r.turn === me) what = 'Your turn' + (r.check ? ' · check' : '');
     else if (me && r.drawBy && r.drawBy !== me) what = 'They offer a draw';
     const mid = el('div', 'mid');
     const t = el('div', 'title'); t.append(el('span', 'zgi', g.icon + '︎'), r.name);
