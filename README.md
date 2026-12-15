@@ -1,46 +1,138 @@
 # LAN Chess (VS Code extension)
 
 Chat with people and groups on the same Wi-Fi or office network, right inside VS Code, like WhatsApp.
-No server, no sign-up, no IP or code needed. (Chess comes later.)
+No server, no sign-up, no IP or code needed. (A chess game comes later.)
 
-## How it works
+## Getting started
 
-- Install the extension. Click the **LAN Chess** icon on the left bar.
-- Everyone on the same network who has LAN Chess open shows up in your list **by themselves**.
-- Click a person to chat. Click **＋ Group** (or the group icon at the top) to make a group: type a name, tick people, **Create group**.
-- In a group, **⋯** lets you add people, see members, or leave.
-- **📎** shares a file (up to 25 MB). Others click **Save** on the file card.
+1. Install the extension (see [Install](#install)) and reload VS Code.
+2. Click the **LAN Chess** icon on the left bar.
+3. Everyone on the same network who has LAN Chess open shows up in your list **by themselves**.
+4. Click a person to chat. Click **←** to go back to the list.
 
-## Like WhatsApp
+The first time, Windows may ask about the firewall: allow **Private networks**, or others cannot find you.
 
-- **Chats list:** people and groups with the last message, time, and a green count of new messages.
-- **✓ / ✓✓:** ✓ = sent, ✓✓ = delivered.
-- **Offline people:** your message waits on your computer and is delivered when they come back online.
-- **History is kept** on your computer, also after VS Code restarts.
-- **Notifications:** a VS Code notification with **Reply** / **Open chat** when you are not looking at that chat.
-- **Counts:** new messages show on the LAN Chess icon and in the status bar.
-- **⚙ (top of the panel):** change your name, notifications, add someone by IP.
+## Chats and groups
+
+- **Chats list:** people and groups with the last message, the time, a green count of new messages,
+  and a green dot when someone is online. Use **Search** at the top to find a chat.
+- **New group:** **＋ Group** (or the group icon at the top of the panel) → type a name → tick people → **Create group**.
+- **In a group:** **⋯** at the top → **Add people**, **Members**, **Leave group**.
+- **People list** (under the chat): who is on the network, online first. Click a name to chat.
+
+## Messages
+
+- **Enter** sends, **Shift+Enter** makes a new line.
+- **Offline people:** your message waits on your computer and is delivered when they come back.
+- **History is kept** on your computer, also after VS Code restarts (last 500 messages per chat).
+- The chat opens at the newest message. When you scroll up, a round **↓** button takes you back down
+  (with a count of new messages below).
+
+### Ticks (seen or not)
+
+| Tick | Meaning |
+|---|---|
+| ✓ | Sent, waiting for the other person to come online |
+| grey ✓✓ | Delivered |
+| blue ✓✓ | Seen (in a group: seen by everyone) |
+
+Hover the ticks to see "seen by 2 of 3" in groups. To stop telling others when you have seen their messages,
+turn off the setting `lanChess.readReceipts`.
+
+### Message menu (⋮)
+
+Hover a message and click **⋮**:
+
+- **↩ Reply:** answer a message. Your message shows a small quote of it; click the quote to jump to the original.
+  **Esc** cancels.
+- **⧉ Copy:** copy the text.
+- **✏ Edit** (your own messages): change the text. Others see the new text marked "edited".
+- **ⓘ Info** (your own messages): who has **seen** it, who only **got** it, and who has **not got it yet**.
+- **🗑 Delete** (your own messages only): **Delete for everyone** (others see "🚫 This message was deleted")
+  or **Delete for me**. Nobody can delete or change someone else's message.
+
+### Reactions
+
+Hover a message and click **☺**, then pick 👍 ❤️ 😂 😮 😢 🙏. Reactions show under the message for everyone
+(hover to see who). One reaction per person: pick another to change it, the same one again to take it away.
+You get a notification when someone reacts to your message.
+
+## Files and images
+
+- **📎** shares files (up to 25 MB each). Others see a file card with **Save** → then **Open** or **Show in folder**.
+- **Paste images:** press **Ctrl+V** in the message box (for example after a screenshot with **Win+Shift+S**).
+  A preview shows with **Send image** and **✕**. Files copied in File Explorer can be pasted the same way,
+  or dragged into the chat (VS Code may need **Shift** held while dropping).
+- **Images show in the chat** (up to 8 MB; they come over by themselves). Click an image to open it full size.
+- Files stay on the sender's computer until someone saves them, so the sender must be online for **Save**
+  (and for an image to show the first time). Files are never opened by themselves.
+
+## Notifications and counts
+
+- **VS Code notification** for new messages when you are not looking at that chat, with **Reply** and **Open chat**.
+- **Counts** of new messages on the LAN Chess icon, in the status bar at the bottom, and (Windows) on the VS Code
+  icon in the **taskbar**, which also **flashes** when a message comes in while VS Code is in the background.
+- Settings: `lanChess.notifications` (`whenHidden`, `always`, `off`) and `lanChess.taskbar` (on/off).
+
+## ⚙ Profile & Settings
+
+The **⚙** at the top of the panel:
+
+- **Change my name** (others see it right away).
+- **Notifications**: when to show them.
+- **Add a person by IP address**: for networks where people do not show up by themselves.
+  They must have LAN Chess open.
+- **Check for updates** (see below).
+- **All LAN Chess settings**.
+
+## Updates from a colleague
+
+Every computer tells the others which version it has. When someone on the network has a newer version, you get
+"**vinay has a newer LAN Chess (x.y.z). Update now?**" → **Update** → **Reload now**. After updating, your
+computer shares the new version too, so it spreads through the office by itself.
+
+Each version is **signed** by the developer. LAN Chess checks the signature before installing, so nobody else on
+the network can push a fake update. You can also check by hand: **⚙ → Check for updates**.
 
 ## Good to know
 
-- People who can't be found by themselves (some office networks block it): use **Add a person by IP address**
-  (⚙ menu, or the person icon above the People list). They must have LAN Chess open.
-- Windows may ask about the firewall the first time: allow **Private networks**.
-- Ports: `47800` for chatting and `47801` for finding people (setting `lanChess.port`). Everyone must use the same.
-- LAN Chess runs in one VS Code window at a time. Other windows show a note.
-- Files stay on the sender's computer until someone saves them, so the sender must be online to save a file.
-- Everyone must have the same version of the extension.
+- **Same network:** all computers must be on the same network and use the same ports: `47800` for chatting and
+  `47801` for finding people (setting `lanChess.port`).
+- **One window:** LAN Chess runs in one VS Code window at a time; other windows show a note.
+- **WSL / Remote-SSH windows:** LAN Chess still runs on your own computer, so people still find you.
+- **Where messages are kept:** only on each person's own computer, in
+  `%APPDATA%\Code\User\globalStorage\turbosoft.vscode-chess\` (`store.json` for chats, `files` / `media`
+  for shared files and images). It is a plain file, not encrypted.
+- **Hide it:** `Ctrl+B` hides the sidebar; right-click the LAN Chess icon → **Hide** removes the icon.
+  Messages, notifications and counts keep working.
 
 ## Install
 
-`npm run package` makes `dist/vscode-chess-<version>.vsix`. In VS Code: Extensions → **…** → **Install from VSIX**.
+**First time on a computer:** copy `dist/vscode-chess-<version>.vsix` to it. In VS Code: Extensions → **…** →
+**Install from VSIX**, then **Reload Window**. Or from a terminal:
 
-## For developers
+```
+code --install-extension vscode-chess-<version>.vsix --force
+```
+
+After that, new versions come through **Updates from a colleague**.
+
+## For the developer
+
+- `npm test`: builds and runs the tests in `src/test/`.
+- `npm run package`: builds `dist/vscode-chess-<version>.vsix`, **signs** it, and shares it from this computer as
+  an update. Change `version` in `package.json` first.
+- The signing key is `%USERPROFILE%\.lanchess\update-signing-key.pem`. **Keep it safe and never put it in the
+  repo.** If it is lost, make a new key pair (and update `src/updateKey.ts`); everyone then installs one build by hand.
+
+### Code
 
 - `src/node.ts`: the network part. Finds people (UDP broadcast), talks to them (TCP, one JSON message per line),
-  keeps an outbox with delivery confirmations, groups, files, and saves everything in `store.json`.
-  No VS Code code inside, so it is tested with plain Node.
-- `src/chatView.ts`: the panel (chats list, chat, new group).
-- `src/peopleView.ts`: the People list (also carries the new-message count on the icon).
-- `src/extension.ts`: connects them, notifications, menus, file dialogs.
-- `npm test`: builds and runs the tests in `src/test/`.
+  keeps an outbox with delivery confirmations, groups, reactions, edit/delete, seen, files, images and updates,
+  and saves everything in `store.json`. No VS Code code inside, so it is tested with plain Node.
+- `src/chatView.ts`: the panel (chats list, chat, new group, menus, paste).
+- `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
+- `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
+- `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.
+- `src/extension.ts`: connects everything: notifications, menus, file dialogs, settings, updates.
+- `scripts/sign.js`: signs a build and puts it in this computer's update folder.
