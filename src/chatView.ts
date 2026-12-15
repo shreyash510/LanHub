@@ -329,6 +329,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   #modeBar button { padding: 2px 7px; }
   .them { align-self: flex-start; background: var(--vscode-editorWidget-background);
           border: 1px solid var(--vscode-widget-border, transparent); border-bottom-left-radius: 3px; }
+  .typingBubble { display: flex; align-items: center; gap: 6px; padding: 7px 11px; }
+  .typingBubble .tname { font-size: 11px; opacity: .8; }
+  .typingBubble .dots { display: inline-flex; gap: 3px; }
+  .typingBubble .dots i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .35;
+                          animation: tdot 1.2s infinite ease-in-out; }
+  .typingBubble .dots i:nth-child(2) { animation-delay: .15s; }
+  .typingBubble .dots i:nth-child(3) { animation-delay: .3s; }
+  @keyframes tdot { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: .9; transform: translateY(-3px); } }
   .system { align-self: center; font-size: 11px; opacity: .75; text-align: center; padding: 3px 8px; border-radius: 6px;
             background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); max-width: 90%; }
   .day { align-self: center; font-size: 11px; opacity: .6; margin: 6px 0 2px; }
@@ -672,6 +680,15 @@ ${ZONE_HTML}
         }
         box.appendChild(row);
       }
+    }
+    // Someone is typing: a bubble with moving dots at the bottom (like WhatsApp).
+    if (c.typing && c.typing.length) {
+      const t = el('div', 'msg them typingBubble');
+      t.title = typingText(c);
+      if (c.kind === 'group') t.appendChild(el('span', 'tname', c.typing.length === 1 ? c.typing[0] : c.typing.length + ' people'));
+      const dots = el('span', 'dots'); dots.append(el('i'), el('i'), el('i'));
+      t.appendChild(dots);
+      box.appendChild(t);
     }
     if (stick) toBottom(); else box.scrollTop = keepTop;
     // Again after the panel has its final size (it may still be opening).
