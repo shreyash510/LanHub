@@ -208,6 +208,71 @@ test('reactions: add, change, remove; works in groups', async () => {
   await until(() => Object.keys(a.n.messages(key).find((x) => x.mid === gm.mid)?.reactions ?? {}).length === 2, 'a sees both');
 });
 
+test('edit, delete for everyone, delete for me, reply', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const kA = `d:${b.n.me.id}`;
+  const kB = `d:${a.n.me.id}`;
+  const m = a.n.sendText(kA, 'meet at 4')!;
+  await until(() => texts(b.got).includes('meet at 4'), 'b got');
+
+  // Edit
+  assert.equal(a.n.editMsg(kA, m.mid, 'meet at 5'), true);
+  await until(() => b.n.messages(kB).some((x) => x.mid === m.mid && x.text === 'meet at 5' && x.edited), 'edited');
+  // Bob cannot edit Asha's message.
+  assert.equal(b.n.editMsg(kB, m.mid, 'hacked'), false);
+
+  // Reply
+  const r = b.n.sendText(kB, 'ok, see you', m.mid)!;
+  assert.equal(r.replyTo!.text, 'meet at 5');
+  await until(() => a.n.messages(kA).some((x) => x.replyTo?.mid === m.mid && x.replyTo.fromName === 'Asha'), 'reply quote');
+
+  // Delete for everyone
+  assert.equal(a.n.deleteForEveryone(kA, m.mid), true);
+  await until(() => b.n.messages(kB).find((x) => x.mid === m.mid)?.deleted === true, 'deleted for bob');
+  assert.equal(b.n.messages(kB).find((x) => x.mid === m.mid)!.text, '');
+  // Bob cannot delete Asha's message for everyone.
+  const m2 = a.n.sendText(kA, 'second')!;
+  await until(() => texts(b.got).includes('second'), 'b got second');
+  assert.equal(b.n.deleteForEveryone(kB, m2.mid), false);
+
+  // Delete for me: gone only on Bob's side.
+  b.n.deleteForMe(kB, m2.mid);
+  assert.equal(b.n.messages(kB).some((x) => x.mid === m2.mid), false);
+  assert.equal(a.n.messages(kA).some((x) => x.mid === m2.mid), true);
+});
+
+test('seen: blue ticks when the other person opens the chat; can be turned off', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  const c = await makeNode('Chetan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', c.n.port);
+  const kA = `d:${b.n.me.id}`;
+  const m = a.n.sendText(kA, 'did you see this?')!;
+  await until(() => a.n.messages(kA).find((x) => x.mid === m.mid)!.pending!.length === 0, 'delivered');
+  assert.equal(a.n.messages(kA).find((x) => x.mid === m.mid)!.seenBy, undefined); // not seen yet
+  assert.deepEqual(a.n.msgInfo(kA, m.mid).map((x) => x.status), ['delivered']);
+
+  b.n.markRead(`d:${a.n.me.id}`); // Bob opens the chat
+  await until(() => !!a.n.messages(kA).find((x) => x.mid === m.mid)!.seenBy?.includes(b.n.me.id), 'seen');
+  assert.deepEqual(a.n.msgInfo(kA, m.mid).map((x) => x.status), ['seen']);
+
+  // Group: seen by one of two.
+  const g = a.n.createGroup('G', [b.n.me.id, c.n.me.id]);
+  await until(() => b.n.chats().some((x) => x.key === g) && c.n.chats().some((x) => x.key === g), 'group');
+  const gm = a.n.sendText(g, 'group hello')!;
+  await until(() => texts(b.got, g).includes('group hello') && texts(c.got, g).includes('group hello'), 'got');
+  c.n.readReceipts = false; // Chetan turned off read receipts
+  b.n.markRead(g);
+  c.n.markRead(g);
+  await until(() => a.n.msgInfo(g, gm.mid).some((x) => x.status === 'seen'), 'bob seen');
+  await new Promise((r) => setTimeout(r, 200));
+  const info = Object.fromEntries(a.n.msgInfo(g, gm.mid).map((x) => [x.name, x.status]));
+  assert.deepEqual(info, { Bob: 'seen', Chetan: 'delivered' });
+});
+
 test('images: fetched by themselves so they show; sender has a viewable copy', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bob');

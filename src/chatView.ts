@@ -22,7 +22,7 @@ type FromView =
   | { type: 'ready' }
   | { type: 'open'; key: string }
   | { type: 'back' }
-  | { type: 'send'; text: string }
+  | { type: 'send'; text: string; replyTo?: string }
   | { type: 'shareFiles' }
   | { type: 'saveFile'; mid: string }
   | { type: 'createGroup'; name: string; ids: string[] }
@@ -32,13 +32,17 @@ type FromView =
   | { type: 'react'; mid: string; emoji: string }
   | { type: 'openImage'; mid: string }
   | { type: 'sendData'; name: string; data: string }
-  | { type: 'getImage'; mid: string };
+  | { type: 'getImage'; mid: string }
+  | { type: 'edit'; mid: string; text: string }
+  | { type: 'remove'; mid: string }
+  | { type: 'copy'; mid: string }
+  | { type: 'info'; mid: string };
 
 export interface ChatViewDeps {
   getState: () => ViewState;
   open: (key: string) => void;
   back: () => void;
-  send: (text: string) => void;
+  send: (text: string, replyTo?: string) => void;
   shareFiles: () => void;
   saveFile: (mid: string) => void;
   createGroup: (name: string, ids: string[]) => void;
@@ -50,6 +54,10 @@ export interface ChatViewDeps {
   /** A pasted image or file (base64). */
   sendData: (name: string, data: string) => void;
   getImage: (mid: string) => Promise<{ fid: string; url: string } | undefined>;
+  edit: (mid: string, text: string) => void;
+  remove: (mid: string) => void;
+  copy: (mid: string) => void;
+  info: (mid: string) => void;
   /** The panel became visible (or VS Code got focus while it is visible). */
   onSeen: () => void;
 }
@@ -106,7 +114,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.deps.back();
         break;
       case 'send':
-        this.deps.send(String(m.text ?? ''));
+        this.deps.send(String(m.text ?? ''), m.replyTo ? String(m.replyTo) : undefined);
         break;
       case 'shareFiles':
         this.deps.shareFiles();
@@ -134,6 +142,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       case 'sendData':
         this.deps.sendData(String(m.name ?? 'file'), String(m.data ?? ''));
+        break;
+      case 'edit':
+        this.deps.edit(String(m.mid), String(m.text ?? ''));
+        break;
+      case 'remove':
+        this.deps.remove(String(m.mid));
+        break;
+      case 'copy':
+        this.deps.copy(String(m.mid));
+        break;
+      case 'info':
+        this.deps.info(String(m.mid));
         break;
       case 'getImage':
         void this.deps.getImage(String(m.mid)).then((img) => {
@@ -224,9 +244,39 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   .msg { max-width: 85%; padding: 5px 9px 4px; border-radius: 9px; white-space: pre-wrap; word-wrap: break-word; user-select: text; }
   .msg .who { font-size: 11px; font-weight: 600; margin-bottom: 1px; }
   .msg .meta { font-size: 10px; opacity: .7; text-align: right; margin-top: 2px; white-space: nowrap; }
-  .msg .tick.done { color: #53bdeb; opacity: 1; }
+  .msg .tick { font-weight: 700; letter-spacing: -2px; margin-left: 3px; }
+  .msg .tick.got { opacity: .75; }
+  .msg .tick.seen { color: #53bdeb; opacity: 1; }
+  .me .tick.seen { color: #9fe0ff; text-shadow: 0 0 1px rgba(0,0,0,.4); }
+  .msg .edited { font-style: italic; margin-right: 3px; }
   .me { align-self: flex-end; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border-bottom-right-radius: 3px; }
-  .me .tick.done { color: #b3e5ff; }
+  .deleted { font-style: italic; opacity: .75; }
+  .quote { border-left: 3px solid currentColor; border-radius: 4px; padding: 3px 7px; margin: 1px 0 4px; font-size: 12px;
+           background: rgba(127,127,127,.18); cursor: pointer; max-height: 4.2em; overflow: hidden; }
+  .quote .qn { font-weight: 600; font-size: 11px; }
+  .quote .qt { opacity: .85; white-space: pre-wrap; }
+  .flash { animation: flash 1.4s ease-out; }
+  @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--vscode-focusBorder); } 100% { box-shadow: none; } }
+  .menuBtn { position: absolute; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; padding: 0; border-radius: 50%;
+             font-size: 14px; line-height: 1; opacity: 0; transition: opacity .1s;
+             color: var(--vscode-foreground); background: var(--vscode-editorWidget-background);
+             border: 1px solid var(--vscode-widget-border, transparent); }
+  .them .menuBtn { right: -58px; } .me .menuBtn { left: -58px; }
+  .msg:hover .menuBtn, .menuBtn.open { opacity: 1; }
+  .menu { position: absolute; top: calc(100% + 2px); z-index: 6; min-width: 150px; padding: 4px 0; border-radius: 6px;
+          background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); color: var(--vscode-menu-foreground, var(--vscode-foreground));
+          border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, transparent)); box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+  .them .menu { left: 0; } .me .menu { right: 0; }
+  .menu div { padding: 5px 12px; cursor: pointer; white-space: nowrap; font-size: 12.5px; }
+  .menu div:hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+                    color: var(--vscode-menu-selectionForeground, inherit); }
+  .menu div.danger { color: var(--vscode-errorForeground); }
+  #modeBar { display: flex; align-items: center; gap: 8px; margin: 6px 8px 0; padding: 5px 8px; border-radius: 6px;
+             border-left: 3px solid var(--vscode-focusBorder); background: var(--vscode-editorWidget-background); }
+  #modeBar .mt { flex: 1; min-width: 0; font-size: 12px; }
+  #modeBar .mt b { display: block; font-size: 11px; }
+  #modeBar .mt span { opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  #modeBar button { padding: 2px 7px; }
   .them { align-self: flex-start; background: var(--vscode-editorWidget-background);
           border: 1px solid var(--vscode-widget-border, transparent); border-bottom-left-radius: 3px; }
   .system { align-self: center; font-size: 11px; opacity: .75; text-align: center; padding: 3px 8px; border-radius: 6px;
@@ -311,6 +361,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <div id="msgs"></div>
       <button id="downBtn" class="hidden" title="Go to the newest message">↓<span id="downCount" class="hidden"></span></button>
     </div>
+    <div id="modeBar" class="hidden"><div class="mt"></div><button class="icon" id="modeX" title="Cancel (Esc)">✕</button></div>
     <div id="pending"></div>
     <div id="composer">
       <button id="attachBtn" class="secondary" title="Share a file (up to 25 MB)">📎</button>
@@ -342,6 +393,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   let newGroupSelected = new Set();
   const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
   let pickerMid = null;        // message whose emoji picker is open
+  let menuMid = null;          // message whose ⋮ menu is open
+  let replyTo = null;          // { mid, name, text } while replying
+  let editing = null;          // { mid, text } while editing my message
   const images = new Map();    // file id → data URL
   const asked = new Set();     // file ids we already asked the extension for
   let pending = [];            // pasted files waiting for Send: { name, size, data, url }
@@ -377,7 +431,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   function preview(c) {
     const m = c.last;
     if (!m) return c.kind === 'group' ? c.members.map((x) => x.name).join(', ') : (c.online ? 'Online' : 'Offline');
-    const body = m.file ? '📄 ' + m.file.name : m.text;
+    const body = m.deleted ? '🚫 This message was deleted' : m.file ? '📄 ' + m.file.name : m.text;
     if (m.system) return body;
     if (m.from === state.me.id) return 'You: ' + body;
     return c.kind === 'group' ? m.fromName + ': ' + body : body;
@@ -446,7 +500,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (m.system) { box.appendChild(el('div', 'system', m.text)); continue; }
       const mine = m.from === state.me.id;
       const d = el('div', 'msg ' + (mine ? 'me' : 'them'));
+      d.dataset.mid = m.mid;
       if (!mine && c.kind === 'group') d.appendChild(el('div', 'who n' + hash(m.from), m.fromName));
+      if (m.deleted) {
+        d.appendChild(el('div', 'deleted', mine ? '🚫 You deleted this message' : '🚫 This message was deleted'));
+        d.appendChild(el('div', 'meta', new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
+        addMenu(d, m, mine, true);
+        box.appendChild(d);
+        continue;
+      }
+      if (m.replyTo) {
+        // The message this one answers; click to go to it.
+        const q = el('div', 'quote');
+        q.append(
+          el('div', 'qn', m.replyTo.from === state.me.id ? 'You' : m.replyTo.fromName),
+          el('div', 'qt', m.replyTo.text)
+        );
+        q.title = 'Go to this message';
+        q.onclick = () => jumpTo(m.replyTo.mid);
+        d.appendChild(q);
+      }
       if (m.text) d.appendChild(el('div', '', m.text));
       if (m.file && m.image === true) {
         // An image that is on this computer: show it.
@@ -469,19 +542,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         save.onclick = () => vscode.postMessage({ type: 'saveFile', mid: m.mid });
         f.append(info, save); d.appendChild(f);
       }
-      const meta = el('div', 'meta', new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      const meta = el('div', 'meta');
+      if (m.edited) meta.appendChild(el('span', 'edited', 'edited'));
+      meta.appendChild(document.createTextNode(new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
       if (mine) {
-        const done = !m.pending || m.pending.length === 0;
-        const t = el('span', 'tick' + (done ? ' done' : ''), done ? ' ✓✓' : ' ✓');
-        t.title = done ? 'Delivered' : 'Sent. Waiting for ' + (c.kind === 'group' ? 'some people' : c.title) + ' to come online.';
+        // ✓ sent · grey ✓✓ delivered · blue ✓✓ seen (by everyone, in a group)
+        const others = c.kind === 'group' ? Math.max(1, c.members.length - 1) : 1;
+        const waiting = m.pending && m.pending.length > 0;
+        const seen = !waiting && (m.seenBy || []).length >= others;
+        const t = el('span', 'tick' + (waiting ? '' : seen ? ' seen' : ' got'), waiting ? '✓' : '✓✓');
+        t.title = waiting
+          ? 'Sent. Waiting for ' + (c.kind === 'group' ? 'some people' : c.title) + ' to come online.'
+          : seen ? 'Seen' : 'Delivered' + (c.kind === 'group' && (m.seenBy || []).length ? ' · seen by ' + m.seenBy.length + ' of ' + others : '');
         meta.appendChild(t);
       }
       d.appendChild(meta);
+      addMenu(d, m, mine, false);
 
       // Reaction button (shows on hover) and the emoji picker.
       const rb = el('button', 'reactBtn' + (pickerMid === m.mid ? ' open' : ''), '☺');
       rb.title = 'React';
-      rb.onclick = (e) => { e.stopPropagation(); pickerMid = pickerMid === m.mid ? null : m.mid; renderChat(); };
+      rb.onclick = (e) => { e.stopPropagation(); pickerMid = pickerMid === m.mid ? null : m.mid; menuMid = null; renderChat(); };
       d.appendChild(rb);
       const myReact = (m.reactions || {})[state.me.id];
       if (pickerMid === m.mid) {
@@ -520,6 +601,66 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     clearTimeout(redrawTimer);
     redrawTimer = setTimeout(() => { redrawing = false; if (stick) toBottom(); updateDown(); }, 80);
   }
+
+  // ── ⋮ menu on a message: Reply, Copy, Edit, Info, Delete ──
+  function addMenu(d, m, mine, deleted) {
+    const b = el('button', 'menuBtn' + (menuMid === m.mid ? ' open' : ''), '⋮');
+    b.title = 'More';
+    if (deleted) b.style[mine ? 'left' : 'right'] = '-30px';
+    b.onclick = (e) => { e.stopPropagation(); menuMid = menuMid === m.mid ? null : m.mid; pickerMid = null; renderChat(); };
+    d.appendChild(b);
+    if (menuMid !== m.mid) return;
+    const menu = el('div', 'menu');
+    const item = (label, fn, cls) => {
+      const it = el('div', cls || '', label);
+      it.onclick = (e) => { e.stopPropagation(); menuMid = null; fn(); renderChat(); };
+      menu.appendChild(it);
+    };
+    if (!deleted) {
+      item('↩  Reply', () => startReply(m));
+      if (m.text) item('⧉  Copy', () => vscode.postMessage({ type: 'copy', mid: m.mid }));
+      if (mine && m.text) item('✏  Edit', () => startEdit(m));
+      if (mine) item('ⓘ  Info (seen by)', () => vscode.postMessage({ type: 'info', mid: m.mid }));
+    }
+    item('🗑  Delete', () => vscode.postMessage({ type: 'remove', mid: m.mid }), 'danger');
+    d.appendChild(menu);
+  }
+
+  /** Go to a message (from a reply quote) and make it glow. */
+  function jumpTo(mid) {
+    const target = $('msgs').querySelector('[data-mid="' + mid + '"]');
+    if (!target) return;
+    stick = false;
+    target.scrollIntoView({ block: 'center' });
+    target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
+    updateDown();
+  }
+
+  // ── Reply / Edit bar above the message box ──
+  function startReply(m) {
+    editing = null;
+    replyTo = { mid: m.mid, name: m.from === state.me.id ? 'You' : m.fromName, text: m.text || (m.file ? '📄 ' + m.file.name : '') };
+    renderMode(); $('text').focus();
+  }
+  function startEdit(m) {
+    replyTo = null;
+    editing = { mid: m.mid, text: m.text };
+    $('text').value = m.text;
+    renderMode(); $('text').focus();
+  }
+  function clearMode() {
+    if (editing) $('text').value = '';
+    replyTo = null; editing = null; renderMode();
+  }
+  function renderMode() {
+    const bar = $('modeBar'), mt = bar.querySelector('.mt');
+    mt.textContent = '';
+    if (editing) mt.append(el('b', '', '✏ Editing message'), el('span', '', editing.text));
+    else if (replyTo) mt.append(el('b', '', '↩ Replying to ' + replyTo.name), el('span', '', replyTo.text));
+    bar.classList.toggle('hidden', !editing && !replyTo);
+    $('sendBtn').textContent = editing ? 'Save' : 'Send';
+  }
+  $('modeX').onclick = clearMode;
 
   // ── Stay at the newest message; ↓ button when scrolled up ──
   let stick = true;      // keep the chat scrolled to the bottom
@@ -601,21 +742,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     show('list');
   };
   function send() {
-    if (pending.length) sendPending();
     const t = $('text').value.trim();
+    if (editing) {
+      if (t) vscode.postMessage({ type: 'edit', mid: editing.mid, text: t });
+      $('text').value = '';
+      clearMode();
+      return;
+    }
+    if (pending.length) sendPending();
     if (!t) return;
-    vscode.postMessage({ type: 'send', text: t });
+    vscode.postMessage({ type: 'send', text: t, replyTo: replyTo ? replyTo.mid : undefined });
     $('text').value = '';
+    replyTo = null; renderMode();
     stick = true; // my own message: go to the bottom
   }
   $('sendBtn').onclick = send;
   $('text').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    else if (e.key === 'Escape' && (editing || replyTo)) { e.preventDefault(); clearMode(); }
   });
 
-  // Close the emoji picker when clicking anywhere else.
+  // Close the emoji picker / ⋮ menu when clicking anywhere else.
   document.addEventListener('click', (e) => {
-    if (pickerMid && !(e.target.closest && e.target.closest('.picker'))) { pickerMid = null; if (screen === 'chat') renderChat(); }
+    const inside = e.target.closest && (e.target.closest('.picker') || e.target.closest('.menu'));
+    if ((pickerMid || menuMid) && !inside) { pickerMid = null; menuMid = null; if (screen === 'chat') renderChat(); }
   });
 
   // ── Paste (or drop) images and files ──
@@ -691,7 +841,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const before = state && state.open ? state.open.summary.key : null;
       state = m.state;
       // Pasted files belong to one chat: forget them when another chat opens.
-      if ((state.open ? state.open.summary.key : null) !== before) { pending = []; pickerMid = null; renderPending(); }
+      if ((state.open ? state.open.summary.key : null) !== before) {
+        pending = []; pickerMid = null; menuMid = null; renderPending();
+        if (editing || replyTo) clearMode();
+      }
       render(false);
     }
     else if (m.type === 'newGroup') openNewGroup();

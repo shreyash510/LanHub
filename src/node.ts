@@ -74,6 +74,28 @@ export interface Msg {
   system?: boolean;
   /** Reactions: person id → emoji. */
   reactions?: Record<string, string>;
+  /** The sender changed the text. */
+  edited?: boolean;
+  /** The sender deleted it for everyone. */
+  deleted?: boolean;
+  /** My messages: people who have seen it. */
+  seenBy?: string[];
+  /** A reply: a short copy of the message it answers. */
+  replyTo?: Quote;
+}
+
+export interface Quote {
+  mid: string;
+  from: string;
+  fromName: string;
+  /** Start of the text (or the file name). */
+  text: string;
+}
+
+function cleanQuote(q: unknown): Quote | undefined {
+  const x = q as Quote;
+  if (!x || typeof x.mid !== 'string' || typeof x.from !== 'string') return undefined;
+  return { mid: x.mid.slice(0, 40), from: x.from.slice(0, 40), fromName: cleanName(x.fromName), text: cleanText(x.text).slice(0, 200) };
 }
 
 /** Images up to this size are fetched by themselves, so they show in the chat. */
@@ -129,6 +151,7 @@ interface WireMsg {
   text: string;
   time: number;
   file?: FileRef;
+  replyTo?: Quote;
 }
 
 type Item = { iid: string } & (
@@ -136,6 +159,10 @@ type Item = { iid: string } & (
   | { k: 'group'; g: Group }
   | { k: 'left'; gid: string; id: string; name: string; at: number }
   | { k: 'react'; to: string; mid: string; emoji: string }
+  | { k: 'edit'; to: string; mid: string; text: string }
+  | { k: 'del'; to: string; mid: string }
+  /** "I have seen everything in this chat up to this time." */
+  | { k: 'seen'; to: string; upTo: number }
 );
 
 type Wire =
@@ -155,7 +182,8 @@ interface Store {
   me: { id: string; name: string };
   contacts: Record<string, Contact>;
   groups: Record<string, Group>;
-  chats: Record<string, { msgs: Msg[]; unread: number }>;
+  /** seenUpTo: the newest message from others that I said I have seen. */
+  chats: Record<string, { msgs: Msg[]; unread: number; seenUpTo?: number }>;
   outbox: Record<string, Item[]>;
 }
 
@@ -782,6 +810,8 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       };
       const file = cleanFile(w.file);
       if (file && file.owner === peer) m.file = file;
+      const quote = cleanQuote(w.replyTo);
+      if (quote) m.replyTo = quote;
       if (!m.text && !m.file) return;
       if (this.addMsg(m, true)) {
         this.emit('message', key, m, false);
@@ -808,6 +838,39 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         if (added.length) this.addSystem(`g:${g.gid}`, `${by} added ${added.join(', ')}.`);
         if (old.name !== g.name) this.addSystem(`g:${g.gid}`, `${by} renamed the group to "${g.name}".`);
       }
+      return;
+    }
+
+    if (item.k === 'edit' || item.k === 'del' || item.k === 'seen') {
+      const key = item.to === 'd' ? `d:${peer}` : String(item.to);
+      if (key.startsWith('g:') && !this.store.groups[key.slice(2)]?.members.some((m) => m.id === peer)) return;
+      const msgs = this.store.chats[key]?.msgs;
+      if (!msgs) return;
+      if (item.k === 'seen') {
+        const upTo = Number(item.upTo) || 0;
+        for (const m of msgs) {
+          if (m.from !== this.store.me.id || m.time > upTo || m.system) continue;
+          if (m.pending) m.pending = m.pending.filter((p) => p !== peer);
+          if (!m.seenBy?.includes(peer)) (m.seenBy ??= []).push(peer);
+        }
+        return;
+      }
+      // Only the sender may change or delete a message.
+      const m = msgs.find((x) => x.mid === item.mid);
+      if (!m || m.from !== peer || m.deleted) return;
+      if (item.k === 'edit') {
+        const text = cleanText(item.text);
+        if (!text) return;
+        m.text = text;
+        m.edited = true;
+      } else {
+        m.deleted = true;
+        m.text = '';
+        delete m.file;
+        delete m.reactions;
+        delete m.edited;
+      }
+      this.emit('changed');
       return;
     }
 
@@ -935,12 +998,86 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       .sort((a, b) => (a.online !== b.online ? (a.online ? -1 : 1) : a.name.localeCompare(b.name)));
   }
 
+  /** Send "seen" to others (turn off for privacy, like WhatsApp's read receipts). */
+  readReceipts = true;
+
+  /** I am looking at this chat: no more unread, and tell the senders I have seen their messages. */
   markRead(key: string) {
     const c = this.store.chats[key];
-    if (c?.unread) {
+    if (!c) return;
+    if (c.unread) {
       c.unread = 0;
       this.changed();
     }
+    if (!this.readReceipts) return;
+    const me = this.store.me.id;
+    const theirs = c.msgs.filter((m) => m.from !== me && !m.system);
+    const newest = theirs.length ? theirs[theirs.length - 1].time : 0;
+    const already = c.seenUpTo ?? 0;
+    if (newest <= already) return;
+    // Tell only the people who sent the messages that are newly seen.
+    const senders = new Set(theirs.filter((m) => m.time > already).map((m) => m.from));
+    const to = key.startsWith('d:') ? 'd' : key;
+    for (const peer of senders) {
+      if (this.recipients(key).includes(peer)) this.enqueue(peer, { iid: newId(), k: 'seen', to, upTo: newest });
+    }
+    c.seenUpTo = newest;
+    this.saveSoon();
+  }
+
+  private findMine(key: string, mid: string): Msg | undefined {
+    const m = this.store.chats[key]?.msgs.find((x) => x.mid === mid);
+    return m && m.from === this.store.me.id && !m.system && !m.deleted ? m : undefined;
+  }
+
+  /** Change the text of my message, for everyone. */
+  editMsg(key: string, mid: string, text: string): boolean {
+    const m = this.findMine(key, mid);
+    const clean = cleanText(text);
+    if (!m || !clean || (!m.text && m.file)) return false;
+    if (clean === m.text) return true;
+    m.text = clean;
+    m.edited = true;
+    const to = key.startsWith('d:') ? 'd' : key;
+    for (const peer of this.recipients(key)) this.enqueue(peer, { iid: newId(), k: 'edit', to, mid, text: clean });
+    this.changed();
+    return true;
+  }
+
+  /** Delete my message for everyone in the chat. */
+  deleteForEveryone(key: string, mid: string): boolean {
+    const m = this.findMine(key, mid);
+    if (!m) return false;
+    m.deleted = true;
+    m.text = '';
+    delete m.file;
+    delete m.reactions;
+    delete m.edited;
+    const to = key.startsWith('d:') ? 'd' : key;
+    for (const peer of this.recipients(key)) this.enqueue(peer, { iid: newId(), k: 'del', to, mid });
+    this.changed();
+    return true;
+  }
+
+  /** Remove a message from my own chat only. */
+  deleteForMe(key: string, mid: string) {
+    const c = this.store.chats[key];
+    if (!c) return;
+    const i = c.msgs.findIndex((x) => x.mid === mid);
+    if (i < 0) return;
+    c.msgs.splice(i, 1);
+    this.changed();
+  }
+
+  /** For "Info": who has seen my message, who only got it, who has not got it yet. */
+  msgInfo(key: string, mid: string): { id: string; name: string; status: 'seen' | 'delivered' | 'waiting' }[] {
+    const m = this.store.chats[key]?.msgs.find((x) => x.mid === mid);
+    if (!m || m.from !== this.store.me.id) return [];
+    return this.recipients(key).map((id) => ({
+      id,
+      name: this.nameOf(id),
+      status: m.seenBy?.includes(id) ? 'seen' : m.pending?.includes(id) ? 'waiting' : 'delivered',
+    }));
   }
 
   unreadTotal(): number {
@@ -979,22 +1116,33 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     });
   }
 
-  /** Send a text message. Returns undefined if there is nothing to send. */
-  sendText(key: string, text: string): Msg | undefined {
+  /** Send a text message (optionally as a reply to `replyToMid`). Returns undefined if there is nothing to send. */
+  sendText(key: string, text: string, replyToMid?: string): Msg | undefined {
     const clean = cleanText(text);
     if (!clean) return undefined;
-    return this.sendMsg(key, clean);
+    return this.sendMsg(key, clean, undefined, replyToMid);
   }
 
-  private sendMsg(key: string, text: string, file?: FileRef): Msg | undefined {
+  /** A short copy of a message, for a reply. */
+  private quoteOf(key: string, mid?: string): Quote | undefined {
+    const o = mid ? this.store.chats[key]?.msgs.find((x) => x.mid === mid) : undefined;
+    if (!o || o.system || o.deleted) return undefined;
+    const text = o.text || (o.file ? `📄 ${o.file.name}` : '');
+    return { mid: o.mid, from: o.from, fromName: o.fromName || this.nameOf(o.from), text: text.slice(0, 200) };
+  }
+
+  private sendMsg(key: string, text: string, file?: FileRef, replyToMid?: string): Msg | undefined {
     const to = this.recipients(key);
     if (key.startsWith('g:') && !this.store.groups[key.slice(2)]) return undefined;
     const me = this.store.me;
     const m: Msg = { mid: newId(), key, from: me.id, fromName: me.name, text, time: Date.now(), pending: [...to] };
     if (file) m.file = file;
+    const quote = this.quoteOf(key, replyToMid);
+    if (quote) m.replyTo = quote;
     this.addMsg(m, false);
     const wire: WireMsg = { mid: m.mid, to: key.startsWith('d:') ? 'd' : key, from: me.id, fromName: me.name, text, time: m.time };
     if (file) wire.file = file;
+    if (quote) wire.replyTo = quote;
     for (const peer of to) this.enqueue(peer, { iid: newId(), k: 'msg', m: wire });
     this.emit('message', key, m, true);
     this.changed();
@@ -1078,7 +1226,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   /** React to a message with an emoji; "" (or the same emoji again) takes it away. */
   react(key: string, mid: string, emoji: string) {
     const m = this.store.chats[key]?.msgs.find((x) => x.mid === mid);
-    if (!m || m.system) return;
+    if (!m || m.system || m.deleted) return;
     const me = this.store.me.id;
     let e = cleanText(emoji).slice(0, 16);
     if (m.reactions?.[me] === e) e = '';

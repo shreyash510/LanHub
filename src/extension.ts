@@ -71,6 +71,41 @@ export async function activate(context: vscode.ExtensionContext) {
     return { fid: m.file.fid, url: `data:${mime};base64,${data.toString('base64')}` };
   };
 
+  /** Delete: for everyone (my messages) or only for me. */
+  const removeMsg = async (mid: string) => {
+    const key = openKey;
+    const m = key ? chat.messages(key).find((x) => x.mid === mid) : undefined;
+    if (!key || !m) return;
+    const mine = m.from === chat.me.id && !m.deleted;
+    const buttons = mine ? ['Delete for everyone', 'Delete for me'] : ['Delete for me'];
+    const pick = await vscode.window.showWarningMessage(
+      'Delete this message?',
+      {
+        modal: true,
+        detail: mine
+          ? '"Delete for everyone" removes it from everyone\'s chat. They will see "This message was deleted".'
+          : 'It is removed only from your chat. Others still see it.',
+      },
+      ...buttons
+    );
+    if (pick === 'Delete for everyone') chat.deleteForEveryone(key, mid);
+    else if (pick === 'Delete for me') chat.deleteForMe(key, mid);
+  };
+
+  /** Info: who has seen my message. */
+  const showInfo = async (mid: string) => {
+    const key = openKey;
+    if (!key) return;
+    const label = { seen: '$(eye) Seen', delivered: '$(check-all) Delivered, not seen yet', waiting: '$(clock) Not delivered yet (offline)' };
+    const rows = chat.msgInfo(key, mid);
+    if (!rows.length) return;
+    const order = { seen: 0, delivered: 1, waiting: 2 };
+    await vscode.window.showQuickPick(
+      rows.sort((a, b) => order[a.status] - order[b.status]).map((r) => ({ label: r.name, description: label[r.status] })),
+      { title: 'Message info', placeHolder: 'Who has seen your message' }
+    );
+  };
+
   const openImage = (mid: string) => {
     const m = openKey ? chat.messages(openKey).find((x) => x.mid === mid) : undefined;
     const p = m?.file && chat.imagePath(m.file);
@@ -347,8 +382,8 @@ export async function activate(context: vscode.ExtensionContext) {
       openKey = undefined;
       update();
     },
-    send: (text) => {
-      if (openKey) chat.sendText(openKey, text);
+    send: (text, replyTo) => {
+      if (openKey) chat.sendText(openKey, text, replyTo);
     },
     shareFiles: () => void shareFiles(),
     saveFile: (mid) => void saveFile(mid),
@@ -360,6 +395,20 @@ export async function activate(context: vscode.ExtensionContext) {
     react: (mid, emoji) => {
       if (openKey) chat.react(openKey, mid, emoji);
     },
+    edit: (mid, text) => {
+      if (openKey && !chat.editMsg(openKey, mid, text)) {
+        void vscode.window.showWarningMessage('This message cannot be edited.');
+      }
+    },
+    remove: (mid) => void removeMsg(mid),
+    copy: (mid) => {
+      const m = openKey ? chat.messages(openKey).find((x) => x.mid === mid) : undefined;
+      if (m?.text) {
+        void vscode.env.clipboard.writeText(m.text);
+        void vscode.window.setStatusBarMessage('$(check) Message copied', 2000);
+      }
+    },
+    info: (mid) => void showInfo(mid),
     openImage,
     sendData: (name, data) => void sendData(name, data),
     getImage: async (mid) => imageData(mid).catch(() => undefined),
@@ -399,6 +448,14 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('lanChess.rename', () => changeName()),
     vscode.commands.registerCommand('lanChess.settings', () => settings()),
     { dispose: () => chat.stop() }
+  );
+
+  // "Seen" (read receipts), like WhatsApp; can be turned off.
+  chat.readReceipts = config().get<boolean>('readReceipts', true);
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('lanChess.readReceipts')) chat.readReceipts = config().get<boolean>('readReceipts', true);
+    })
   );
 
   startError = await chat.start();
