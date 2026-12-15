@@ -1,51 +1,52 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
-import { LinkState, MAX_NAME, MAX_TEXT, SharedFile } from './chatLink';
+import { ChatSummary, MAX_NAME, MAX_TEXT, Msg } from './node';
 
-export interface ChatLine {
-  from: 'me' | 'them' | 'system';
-  name: string;
-  text: string;
-  time: number;
-  file?: SharedFile;
+/** Everything the panel shows. Sent again whenever something changes. */
+export interface ViewState {
+  me: { id: string; name: string };
+  myIps: string[];
+  error?: string;
+  chats: ChatSummary[];
+  /** The chat that is open, if any. */
+  open?: { summary: ChatSummary; msgs: Msg[] };
 }
 
 type FromView =
   | { type: 'ready' }
-  | { type: 'host'; name: string }
-  | { type: 'join'; name: string; ip: string; code: string }
-  | { type: 'leave' }
+  | { type: 'open'; key: string }
+  | { type: 'back' }
   | { type: 'send'; text: string }
-  | { type: 'copy'; text: string }
   | { type: 'shareFiles' }
-  | { type: 'saveFile'; id: string };
+  | { type: 'saveFile'; mid: string }
+  | { type: 'createGroup'; name: string; ids: string[] }
+  | { type: 'groupMenu' }
+  | { type: 'addByIp' }
+  | { type: 'settings' };
 
 export interface ChatViewDeps {
-  getState: () => LinkState;
-  getLines: () => ChatLine[];
-  getName: () => string;
-  getLastIp: () => string;
-  host: (name: string) => void;
-  join: (name: string, ip: string, code: string) => void;
-  leave: () => void;
+  getState: () => ViewState;
+  open: (key: string) => void;
+  back: () => void;
   send: (text: string) => void;
-  copyInvite: (text: string) => void;
-  /** Pick files and share them with the chat. */
   shareFiles: () => void;
-  /** Save a file someone shared. */
-  saveFile: (file: SharedFile) => void;
-  /** The chat became visible: unread count can go back to 0. */
+  saveFile: (mid: string) => void;
+  createGroup: (name: string, ids: string[]) => void;
+  groupMenu: () => void;
+  addByIp: () => void;
+  settings: () => void;
+  /** The panel became visible (or VS Code got focus while it is visible). */
   onSeen: () => void;
 }
 
-/** Sidebar chat: Host / Join form, and the group chat with an invite bar. */
+/** The sidebar panel: chats list → chat, like WhatsApp. */
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   static readonly viewId = 'lanChess.chat';
   private view?: vscode.WebviewView;
 
   constructor(private readonly deps: ChatViewDeps) {
     vscode.window.onDidChangeWindowState((w) => {
-      if (w.focused && this.view?.visible) this.clearUnread();
+      if (w.focused && this.view?.visible) this.deps.onSeen();
     });
   }
 
@@ -55,91 +56,62 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     view.webview.html = this.html();
     view.webview.onDidReceiveMessage((m: FromView) => this.onMessage(m));
     view.onDidChangeVisibility(() => {
-      if (view.visible) this.clearUnread();
+      if (view.visible) this.deps.onSeen();
     });
     view.onDidDispose(() => (this.view = undefined));
-    this.clearUnread();
   }
 
   isVisible(): boolean {
     return !!this.view?.visible;
   }
 
-  private onMessage(m: FromView) {
-    switch (m.type) {
-      case 'ready':
-        this.post({
-          type: 'init',
-          state: this.deps.getState(),
-          lines: this.deps.getLines(),
-          name: this.deps.getName(),
-          lastIp: this.deps.getLastIp(),
-        });
-        break;
-      case 'host':
-        this.deps.host(String(m.name ?? ''));
-        break;
-      case 'join':
-        this.deps.join(String(m.name ?? ''), String(m.ip ?? ''), String(m.code ?? ''));
-        break;
-      case 'leave':
-        this.deps.leave();
-        break;
-      case 'send':
-        this.deps.send(String(m.text ?? ''));
-        break;
-      case 'copy':
-        this.deps.copyInvite(String(m.text ?? ''));
-        break;
-      case 'shareFiles':
-        this.deps.shareFiles();
-        break;
-      case 'saveFile': {
-        // Only files that are really in the chat.
-        const line = this.deps.getLines().find((l) => l.file?.id === m.id);
-        if (line?.file) this.deps.saveFile(line.file);
-        break;
-      }
-    }
+  /** Send the latest state to the panel. */
+  update() {
+    void this.view?.webview.postMessage({ type: 'state', state: this.deps.getState() });
   }
 
-  showState(state: LinkState) {
-    this.post({ type: 'state', state });
-  }
-
-  addLine(line: ChatLine) {
-    this.post({ type: 'line', line });
-  }
-
-  /** My name changed (from the settings menu). */
-  setName(name: string) {
-    this.post({ type: 'name', name });
-  }
-
-  /** Replace everything on screen with these lines. */
-  showLines(lines: ChatLine[]) {
-    this.post({ type: 'lines', lines });
-  }
-
-  clearLines() {
-    this.post({ type: 'lines', lines: [] });
-  }
-
-  /** Short message at the top of the panel (errors, "not sent"). */
-  notice(text: string) {
-    this.post({ type: 'notice', text });
+  /** Show the New group screen. */
+  showNewGroup() {
+    void this.view?.webview.postMessage({ type: 'newGroup' });
   }
 
   reveal() {
     void vscode.commands.executeCommand(`${ChatViewProvider.viewId}.focus`);
   }
 
-  private clearUnread() {
-    this.deps.onSeen();
-  }
-
-  private post(msg: unknown) {
-    void this.view?.webview.postMessage(msg);
+  private onMessage(m: FromView) {
+    switch (m.type) {
+      case 'ready':
+        this.update();
+        break;
+      case 'open':
+        this.deps.open(String(m.key));
+        break;
+      case 'back':
+        this.deps.back();
+        break;
+      case 'send':
+        this.deps.send(String(m.text ?? ''));
+        break;
+      case 'shareFiles':
+        this.deps.shareFiles();
+        break;
+      case 'saveFile':
+        this.deps.saveFile(String(m.mid));
+        break;
+      case 'createGroup':
+        this.deps.createGroup(String(m.name ?? ''), Array.isArray(m.ids) ? m.ids.map(String) : []);
+        break;
+      case 'groupMenu':
+        this.deps.groupMenu();
+        break;
+      case 'addByIp':
+        this.deps.addByIp();
+        break;
+      case 'settings':
+        this.deps.settings();
+        break;
+    }
   }
 
   private html(): string {
@@ -153,270 +125,331 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style nonce="${nonce}">
   html, body { height: 100%; }
-  body { margin: 0; padding: 0 12px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
+  body { margin: 0; padding: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
          color: var(--vscode-foreground); display: flex; flex-direction: column; box-sizing: border-box; }
   .hidden { display: none !important; }
-  h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .8; margin: 16px 0 6px; font-weight: 600; }
-  label { display: block; margin: 8px 0 3px; opacity: .85; }
-  input, textarea { width: 100%; box-sizing: border-box; padding: 5px 6px; font: inherit;
+  section { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 5px 7px; font: inherit;
          color: var(--vscode-input-foreground); background: var(--vscode-input-background);
-         border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; }
+         border: 1px solid var(--vscode-input-border, transparent); border-radius: 3px; }
   input:focus, textarea:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-  textarea:disabled { opacity: .5; }
-  button { width: 100%; margin-top: 8px; padding: 6px; font: inherit; cursor: pointer; border: none; border-radius: 2px;
+  button { font: inherit; cursor: pointer; border: none; border-radius: 3px; padding: 5px 10px;
          color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
   button:hover { background: var(--vscode-button-hoverBackground); }
   button:disabled { opacity: .5; cursor: default; }
   button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
   button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
-  button.small { width: auto; margin: 0; padding: 2px 8px; font-size: 12px; }
-  .row { display: flex; gap: 6px; }
-  .row > :first-child { flex: 3; } .row > :last-child { flex: 2; }
-  .notice { margin: 10px 0 0; padding: 6px 8px; border-radius: 3px; background: var(--vscode-inputValidation-infoBackground);
-         border: 1px solid var(--vscode-inputValidation-infoBorder); }
-  .notice:empty { display: none; }
-  .hint { opacity: .7; font-size: 12px; margin-top: 6px; line-height: 1.4; }
+  button.icon { background: transparent; color: var(--vscode-foreground); padding: 3px 6px; font-size: 15px; line-height: 1; }
+  button.icon:hover { background: var(--vscode-toolbar-hoverBackground); }
+  .error { margin: 8px 10px; padding: 7px 9px; border-radius: 3px; background: var(--vscode-inputValidation-errorBackground);
+         border: 1px solid var(--vscode-inputValidation-errorBorder); }
+  .muted { opacity: .7; }
+  .small { font-size: 11px; }
 
-  /* Room */
-  #room { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-bottom: 10px; }
-  #invite { margin-top: 10px; padding: 8px 10px; border-radius: 4px; background: var(--vscode-editorWidget-background);
-         border: 1px solid var(--vscode-widget-border, transparent); }
-  #invite .top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  #invite .title { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .75; font-weight: 600; }
-  #invite .vals { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; user-select: text; }
-  #invite .k { opacity: .65; font-size: 12px; margin-right: 4px; }
-  #invite .v { font-family: var(--vscode-editor-font-family); font-size: 14px; font-weight: 600; }
-  #people { margin: 8px 0 2px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  #people .count { font-weight: 600; margin-right: 4px; }
-  .chip { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--vscode-badge-background);
-         color: var(--vscode-badge-foreground); }
-  .chip.me { outline: 1px solid var(--vscode-focusBorder); }
-  #offline { margin-top: 8px; padding: 5px 8px; border-radius: 3px; font-size: 12px;
-         background: var(--vscode-inputValidation-warningBackground); border: 1px solid var(--vscode-inputValidation-warningBorder); }
-  #lines { flex: 1; overflow-y: auto; min-height: 80px; display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; }
-  .msg { max-width: 85%; padding: 6px 9px; border-radius: 10px; white-space: pre-wrap; word-wrap: break-word; user-select: text; }
-  .msg .meta { font-size: 11px; opacity: .75; margin-bottom: 2px; }
+  /* Avatars */
+  .av { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+        font-weight: 600; font-size: 13px; color: #fff; position: relative; }
+  .av.sm { width: 28px; height: 28px; font-size: 12px; }
+  .av .dot { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%;
+        background: #2fbf71; border: 2px solid var(--vscode-sideBar-background); }
+  .a0 { background: #3b82f6; } .a1 { background: #10b981; } .a2 { background: #f59e0b; } .a3 { background: #8b5cf6; }
+  .a4 { background: #ef4444; } .a5 { background: #0ea5e9; } .a6 { background: #d946ef; } .a7 { background: #64748b; }
+  .n0 { color: #60a5fa; } .n1 { color: #34d399; } .n2 { color: #fbbf24; } .n3 { color: #a78bfa; }
+  .n4 { color: #f87171; } .n5 { color: #38bdf8; } .n6 { color: #e879f9; } .n7 { color: #94a3b8; }
+
+  /* List */
+  .top { display: flex; align-items: center; gap: 6px; padding: 8px 10px 6px; }
+  .top .grow { flex: 1; }
+  #search { margin: 0 10px 6px; width: calc(100% - 20px); }
+  #rows { flex: 1; overflow-y: auto; }
+  .sect { padding: 8px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .7; font-weight: 600; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 7px 12px; cursor: pointer; }
+  .row:hover { background: var(--vscode-list-hoverBackground); }
+  .row .mid { flex: 1; min-width: 0; }
+  .row .l1, .row .l2 { display: flex; align-items: center; gap: 6px; }
+  .row .title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .time { font-size: 11px; opacity: .65; flex: none; }
+  .row .prev { flex: 1; font-size: 12px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.unread .time { color: #2fbf71; opacity: 1; font-weight: 600; }
+  .row.unread .prev { opacity: 1; }
+  .badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px;
+           background: #2fbf71; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .empty { padding: 16px 14px; line-height: 1.5; opacity: .8; }
+  .foot { padding: 6px 12px; font-size: 11px; opacity: .65; border-top: 1px solid var(--vscode-widget-border, transparent); user-select: text; }
+
+  /* Chat */
+  .chead { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--vscode-widget-border, transparent); }
+  .chead .mid { flex: 1; min-width: 0; }
+  .chead .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chead .sub { font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding: 10px 10px 6px; min-height: 60px; }
+  .msg { max-width: 85%; padding: 5px 9px 4px; border-radius: 9px; white-space: pre-wrap; word-wrap: break-word; user-select: text; }
+  .msg .who { font-size: 11px; font-weight: 600; margin-bottom: 1px; }
+  .msg .meta { font-size: 10px; opacity: .7; text-align: right; margin-top: 2px; white-space: nowrap; }
+  .msg .tick.done { color: #53bdeb; opacity: 1; }
   .me { align-self: flex-end; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border-bottom-right-radius: 3px; }
+  .me .tick.done { color: #b3e5ff; }
   .them { align-self: flex-start; background: var(--vscode-editorWidget-background);
-         border: 1px solid var(--vscode-widget-border, transparent); border-bottom-left-radius: 3px; }
-  .them .who { font-weight: 600; }
-  .system { align-self: center; font-size: 12px; opacity: .7; text-align: center; }
-  .c0 { color: var(--vscode-charts-blue); } .c1 { color: var(--vscode-charts-green); } .c2 { color: var(--vscode-charts-orange); }
-  .c3 { color: var(--vscode-charts-purple); } .c4 { color: var(--vscode-charts-red); } .c5 { color: var(--vscode-charts-yellow); }
-  #composer { display: flex; gap: 6px; align-items: flex-end; margin-top: 6px; }
-  #text { resize: none; height: 54px; }
-  #composer button { width: auto; margin: 0; padding: 6px 12px; }
-  #composer #attachBtn { padding: 6px 9px; font-size: 15px; line-height: 1; }
-  .file { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
-  .file .icon { font-size: 20px; }
+          border: 1px solid var(--vscode-widget-border, transparent); border-bottom-left-radius: 3px; }
+  .system { align-self: center; font-size: 11px; opacity: .75; text-align: center; padding: 3px 8px; border-radius: 6px;
+            background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); max-width: 90%; }
+  .day { align-self: center; font-size: 11px; opacity: .6; margin: 6px 0 2px; }
+  .file { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+  .file .ic { font-size: 22px; }
   .file .fname { font-weight: 600; word-break: break-all; }
   .file .fsize { font-size: 11px; opacity: .75; }
-  .file button { width: auto; margin: 0 0 0 auto; padding: 3px 10px; font-size: 12px; }
+  .file button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
   .me .file button { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  #composer { display: flex; gap: 6px; align-items: flex-end; padding: 6px 8px 10px; }
+  #text { resize: none; height: 50px; }
+  #composer button { padding: 6px 11px; }
+
+  /* New group */
+  .form { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; }
+  .pick { flex: 1; overflow-y: auto; border: 1px solid var(--vscode-widget-border, transparent); border-radius: 3px; }
+  .pick label { display: flex; align-items: center; gap: 9px; padding: 6px 8px; cursor: pointer; }
+  .pick label:hover { background: var(--vscode-list-hoverBackground); }
+  .pick input { width: auto; }
 </style>
 </head>
 <body>
-  <div id="notice" class="notice"></div>
+  <div id="error" class="error hidden"></div>
 
-  <!-- Not in a chat -->
-  <section id="idle" class="hidden">
-    <label for="name">Your name</label>
-    <input id="name" maxlength="${MAX_NAME}" placeholder="Shown to the others">
-
-    <h3>Start a chat</h3>
-    <button id="hostBtn">Host a chat</button>
-    <div class="hint">You get an IP address and a code. Share them with anyone you want in the chat.</div>
-
-    <h3>Join a chat</h3>
-    <div class="row">
-      <div><label for="ip">IP address</label><input id="ip" placeholder="192.168.1.20"></div>
-      <div><label for="code">Code</label><input id="code" maxlength="4" inputmode="numeric" placeholder="1234"></div>
+  <!-- Chats list -->
+  <section id="list">
+    <div class="top">
+      <b class="grow">Chats</b>
+      <button id="newGroupBtn" class="secondary" title="Create a group">＋ Group</button>
+      <button id="addIpBtn" class="icon" title="Add a person by IP address">⌁</button>
     </div>
-    <button id="joinBtn">Join</button>
-    <div class="hint">All computers must be on the same Wi-Fi or network.</div>
+    <input id="search" placeholder="Search">
+    <div id="rows"></div>
+    <div id="foot" class="foot"></div>
   </section>
 
-  <!-- Connecting -->
-  <section id="joining" class="hidden">
-    <h3 id="joiningText">Connecting…</h3>
-    <button id="cancelBtn" class="secondary">Cancel</button>
-  </section>
-
-  <!-- In a chat -->
-  <section id="room" class="hidden">
-    <div id="invite">
-      <div class="top">
-        <span class="title">Invite people</span>
-        <button id="copyBtn" class="small secondary" title="Copy IP address and code">Copy</button>
-      </div>
-      <div class="vals">
-        <span><span class="k">IP</span><span id="invIp" class="v"></span></span>
-        <span><span class="k">Code</span><span id="invCode" class="v"></span></span>
-      </div>
+  <!-- One chat -->
+  <section id="chat" class="hidden">
+    <div class="chead">
+      <button id="backBtn" class="icon" title="Back to chats">←</button>
+      <div id="chatAv"></div>
+      <div class="mid"><div id="chatTitle" class="title"></div><div id="chatSub" class="sub"></div></div>
+      <button id="groupBtn" class="icon hidden" title="Group: add people, members, leave">⋯</button>
     </div>
-    <div id="people"></div>
-    <div id="offline" class="hidden">Connection lost. Reconnecting… Your chat is kept.</div>
-    <div id="lines"></div>
+    <div id="msgs"></div>
     <div id="composer">
       <button id="attachBtn" class="secondary" title="Share a file (up to 25 MB)">📎</button>
-      <textarea id="text" maxlength="${MAX_TEXT}" placeholder="Type a message… (Enter to send)"></textarea>
+      <textarea id="text" maxlength="${MAX_TEXT}" placeholder="Type a message (Enter to send)"></textarea>
       <button id="sendBtn">Send</button>
+    </div>
+  </section>
+
+  <!-- New group -->
+  <section id="newGroup" class="hidden">
+    <div class="chead">
+      <button id="ngBack" class="icon" title="Back">←</button>
+      <div class="mid"><div class="title">New group</div></div>
+    </div>
+    <div class="form">
+      <input id="ngName" maxlength="${MAX_NAME}" placeholder="Group name">
+      <div class="small muted">Choose people</div>
+      <div id="ngPick" class="pick"></div>
+      <button id="ngCreate" disabled>Create group</button>
     </div>
   </section>
 
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
-  const sections = ['idle', 'joining', 'room'];
-  let inviteText = '';
+  let state = null;
+  let screen = 'list';
+  let openKey = null;
+  let newGroupSelected = new Set();
 
-  function show(id) { for (const s of sections) $(s).classList.toggle('hidden', s !== id); }
-  function setNotice(text) { $('notice').textContent = text || ''; }
-
-  /** Same name, same color, on every computer. */
-  function colorClass(name) {
-    let h = 0;
-    for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    return 'c' + (h % 6);
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
   }
-
-  function renderState(st) {
-    if (st.kind === 'idle') { show('idle'); return; }
-    if (st.kind === 'joining') { show('joining'); $('joiningText').textContent = 'Connecting to ' + st.host + '…'; return; }
-
-    const wasHidden = $('room').classList.contains('hidden');
-    show('room');
-    if (wasHidden) setNotice('');
-
-    // Invite bar
-    const inv = st.invite;
-    $('invite').classList.toggle('hidden', !inv);
-    if (inv) {
-      const ips = inv.addresses.length ? inv.addresses : ['(no network found)'];
-      $('invIp').textContent = ips.join('  /  ');
-      $('invCode').textContent = inv.code;
-      inviteText = 'Join my LAN Chess chat in VS Code: IP ' + ips[0] + ', code ' + inv.code;
-    }
-
-    // People
-    const people = $('people'); people.textContent = '';
-    const count = document.createElement('span'); count.className = 'count';
-    count.textContent = st.members.length + (st.members.length === 1 ? ' person' : ' people');
-    people.appendChild(count);
-    for (const m of st.members) {
-      const c = document.createElement('span');
-      c.className = 'chip' + (m.id === st.myId ? ' me' : '');
-      c.textContent = m.name + (m.host ? ' (host)' : '') + (m.id === st.myId ? ' · you' : '');
-      people.appendChild(c);
-    }
-    if (st.role === 'host' && st.members.length === 1 && !$('lines').children.length) {
-      setNotice('Waiting for people to join. Share the IP address and code above.');
-    } else if (st.members.length > 1 && $('notice').textContent.startsWith('Waiting for people')) {
-      setNotice('');
-    }
-
-    // Online / reconnecting
-    $('offline').classList.toggle('hidden', st.online);
-    $('text').disabled = !st.online;
-    $('sendBtn').disabled = !st.online;
-    $('attachBtn').disabled = !st.online;
-    if (wasHidden && st.online) $('text').focus();
+  function hash(s) { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 8; }
+  function initials(name) {
+    const parts = name.trim().split(/\\s+/);
+    return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
   }
-
-  function addLine(l) {
-    const lines = $('lines');
-    const atBottom = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
-    const d = document.createElement('div');
-    d.className = 'msg ' + l.from;
-    if (l.from === 'system') { d.textContent = l.text; }
-    else {
-      const meta = document.createElement('div'); meta.className = 'meta';
-      const t = new Date(l.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      if (l.from === 'me') meta.textContent = 'You · ' + t;
-      else {
-        const who = document.createElement('span'); who.className = 'who ' + colorClass(l.name); who.textContent = l.name;
-        meta.append(who, ' · ' + t);
-      }
-      d.appendChild(meta);
-      if (l.text) { const body = document.createElement('div'); body.textContent = l.text; d.appendChild(body); }
-      if (l.file) d.appendChild(fileCard(l.file));
-    }
-    lines.appendChild(d);
-    if (atBottom || l.from === 'me') lines.scrollTop = lines.scrollHeight;
+  function avatar(title, id, online, small, group) {
+    const a = el('div', 'av a' + hash(id) + (small ? ' sm' : ''), group ? '👥' : initials(title));
+    if (online && !group) a.appendChild(el('span', 'dot'));
+    return a;
   }
-
+  function timeOf(t) {
+    const d = new Date(t), now = new Date();
+    if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString();
+  }
   function fileSize(b) {
     if (b < 1024) return b + ' B';
-    if (b < 1024 * 1024) return Math.round(b / 1024) + ' KB';
-    return (b / 1024 / 1024).toFixed(1) + ' MB';
+    if (b < 1048576) return Math.round(b / 1024) + ' KB';
+    return (b / 1048576).toFixed(1) + ' MB';
+  }
+  function preview(c) {
+    const m = c.last;
+    if (!m) return c.kind === 'group' ? c.members.map((x) => x.name).join(', ') : (c.online ? 'Online' : 'Offline');
+    const body = m.file ? '📄 ' + m.file.name : m.text;
+    if (m.system) return body;
+    if (m.from === state.me.id) return 'You: ' + body;
+    return c.kind === 'group' ? m.fromName + ': ' + body : body;
+  }
+  function show(s) {
+    screen = s;
+    for (const id of ['list', 'chat', 'newGroup']) $(id).classList.toggle('hidden', id !== s);
   }
 
-  function fileCard(f) {
-    const card = document.createElement('div'); card.className = 'file';
-    const icon = document.createElement('span'); icon.className = 'icon'; icon.textContent = '📄';
-    const info = document.createElement('div');
-    const name = document.createElement('div'); name.className = 'fname'; name.textContent = f.name;
-    const size = document.createElement('div'); size.className = 'fsize'; size.textContent = fileSize(f.size);
-    info.append(name, size);
-    const save = document.createElement('button'); save.textContent = 'Save';
-    save.title = 'Save this file on your computer';
-    save.onclick = () => vscode.postMessage({ type: 'saveFile', id: f.id });
-    card.append(icon, info, save);
-    return card;
+  // ── Chats list ──
+  function renderList() {
+    const rows = $('rows'); rows.textContent = '';
+    const q = $('search').value.trim().toLowerCase();
+    const all = state.chats.filter((c) => !q || c.title.toLowerCase().includes(q));
+    const withMsgs = all.filter((c) => c.last);
+    const others = all.filter((c) => !c.last);
+    const addRow = (c) => {
+      const r = el('div', 'row' + (c.unread ? ' unread' : ''));
+      r.appendChild(avatar(c.title, c.key, c.online, false, c.kind === 'group'));
+      const mid = el('div', 'mid');
+      const l1 = el('div', 'l1'); l1.append(el('span', 'title', c.title));
+      if (c.last) l1.append(el('span', 'time', timeOf(c.last.time)));
+      const l2 = el('div', 'l2'); l2.append(el('span', 'prev', preview(c)));
+      if (c.unread) l2.append(el('span', 'badge', String(c.unread)));
+      mid.append(l1, l2); r.appendChild(mid);
+      r.onclick = () => vscode.postMessage({ type: 'open', key: c.key });
+      rows.appendChild(r);
+    };
+    if (withMsgs.length) { rows.appendChild(el('div', 'sect', 'Chats')); withMsgs.forEach(addRow); }
+    if (others.length) { rows.appendChild(el('div', 'sect', 'People and groups')); others.forEach(addRow); }
+    if (!all.length) {
+      rows.appendChild(el('div', 'empty', q ? 'No chats found.' :
+        'Looking for people on your network… People show up here by themselves when they open VS Code with LAN Chess. ' +
+        'If nobody shows up, click ⌁ to add someone by IP address.'));
+    }
+    $('foot').textContent = 'You: ' + state.me.name + (state.myIps.length ? '  ·  IP ' + state.myIps.join(', ') : '');
   }
 
-  function setLines(list) {
-    $('lines').textContent = '';
-    for (const l of list) addLine(l);
-    $('lines').scrollTop = $('lines').scrollHeight;
+  // ── One chat ──
+  function renderChat(force) {
+    const o = state.open;
+    if (!o) return;
+    const c = o.summary;
+    const av = $('chatAv'); av.textContent = '';
+    av.appendChild(avatar(c.title, c.key, c.online, true, c.kind === 'group'));
+    $('chatTitle').textContent = c.title;
+    $('chatSub').textContent = c.kind === 'group'
+      ? c.members.map((m) => (m.id === state.me.id ? 'You' : m.name)).join(', ')
+      : (c.online ? 'online' : 'offline · messages wait until they are back');
+    $('groupBtn').classList.toggle('hidden', c.kind !== 'group');
+
+    const box = $('msgs');
+    const atBottom = force || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    const keepTop = box.scrollTop;
+    box.textContent = '';
+    let lastDay = '';
+    for (const m of o.msgs) {
+      const day = new Date(m.time).toDateString();
+      if (day !== lastDay) { box.appendChild(el('div', 'day', timeOf(m.time).includes(':') ? 'Today' : timeOf(m.time))); lastDay = day; }
+      if (m.system) { box.appendChild(el('div', 'system', m.text)); continue; }
+      const mine = m.from === state.me.id;
+      const d = el('div', 'msg ' + (mine ? 'me' : 'them'));
+      if (!mine && c.kind === 'group') d.appendChild(el('div', 'who n' + hash(m.from), m.fromName));
+      if (m.text) d.appendChild(el('div', '', m.text));
+      if (m.file) {
+        const f = el('div', 'file');
+        f.appendChild(el('span', 'ic', '📄'));
+        const info = el('div'); info.append(el('div', 'fname', m.file.name), el('div', 'fsize', fileSize(m.file.size)));
+        const save = el('button', '', 'Save'); save.title = 'Save this file on your computer';
+        save.onclick = () => vscode.postMessage({ type: 'saveFile', mid: m.mid });
+        f.append(info, save); d.appendChild(f);
+      }
+      const meta = el('div', 'meta', new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      if (mine) {
+        const done = !m.pending || m.pending.length === 0;
+        const t = el('span', 'tick' + (done ? ' done' : ''), done ? ' ✓✓' : ' ✓');
+        t.title = done ? 'Delivered' : 'Sent. Waiting for ' + (c.kind === 'group' ? 'some people' : c.title) + ' to come online.';
+        meta.appendChild(t);
+      }
+      d.appendChild(meta);
+      box.appendChild(d);
+    }
+    box.scrollTop = atBottom ? box.scrollHeight : keepTop;
   }
 
-  function myName() { return $('name').value.trim(); }
+  // ── New group ──
+  function renderNewGroup() {
+    const pick = $('ngPick'); pick.textContent = '';
+    const people = state.chats.filter((c) => c.kind === 'direct');
+    if (!people.length) pick.appendChild(el('div', 'empty', 'Nobody to add yet. People show up when they open LAN Chess on your network.'));
+    for (const c of people) {
+      const id = c.key.slice(2);
+      const l = el('label');
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = newGroupSelected.has(id);
+      cb.onchange = () => { cb.checked ? newGroupSelected.add(id) : newGroupSelected.delete(id); checkNewGroup(); };
+      l.append(cb, avatar(c.title, c.key, c.online, true, false), el('span', '', c.title));
+      pick.appendChild(l);
+    }
+    checkNewGroup();
+  }
+  function checkNewGroup() { $('ngCreate').disabled = !$('ngName').value.trim() || newGroupSelected.size === 0; }
 
-  $('hostBtn').onclick = () => { setNotice(''); vscode.postMessage({ type: 'host', name: myName() }); };
-  $('joinBtn').onclick = () => {
-    const ip = $('ip').value.trim(), code = $('code').value.trim();
-    if (!ip) { setNotice('Type the IP address of the computer that is hosting.'); $('ip').focus(); return; }
-    if (!/^\\d{4}$/.test(code)) { setNotice('Type the 4-digit code.'); $('code').focus(); return; }
-    setNotice('');
-    vscode.postMessage({ type: 'join', name: myName(), ip, code });
+  function render(scrollDown) {
+    if (!state) return;
+    $('error').textContent = state.error || '';
+    $('error').classList.toggle('hidden', !state.error);
+    if (screen === 'newGroup') { renderNewGroup(); return; }
+    if (state.open) {
+      const changedChat = openKey !== state.open.summary.key;
+      openKey = state.open.summary.key;
+      if (screen !== 'chat') { show('chat'); scrollDown = true; }
+      renderChat(scrollDown || changedChat);
+      if (changedChat) $('text').focus();
+    } else {
+      openKey = null;
+      show('list');
+      renderList();
+    }
+  }
+
+  // ── Actions ──
+  $('search').oninput = () => renderList();
+  $('newGroupBtn').onclick = () => openNewGroup();
+  $('addIpBtn').onclick = () => vscode.postMessage({ type: 'addByIp' });
+  $('backBtn').onclick = () => vscode.postMessage({ type: 'back' });
+  $('groupBtn').onclick = () => vscode.postMessage({ type: 'groupMenu' });
+  $('attachBtn').onclick = () => vscode.postMessage({ type: 'shareFiles' });
+  function openNewGroup() {
+    newGroupSelected = new Set(); $('ngName').value = '';
+    show('newGroup'); renderNewGroup(); $('ngName').focus();
+  }
+  $('ngBack').onclick = () => { show(state && state.open ? 'chat' : 'list'); render(); };
+  $('ngName').oninput = checkNewGroup;
+  $('ngCreate').onclick = () => {
+    vscode.postMessage({ type: 'createGroup', name: $('ngName').value.trim(), ids: [...newGroupSelected] });
+    show('list');
   };
-  $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
-  $('cancelBtn').onclick = () => vscode.postMessage({ type: 'leave' });
-  $('copyBtn').onclick = () => { if (inviteText) vscode.postMessage({ type: 'copy', text: inviteText }); };
-
   function send() {
     const t = $('text').value.trim();
-    if (!t || $('text').disabled) return;
+    if (!t) return;
     vscode.postMessage({ type: 'send', text: t });
     $('text').value = '';
   }
   $('sendBtn').onclick = send;
-  $('attachBtn').onclick = () => vscode.postMessage({ type: 'shareFiles' });
   $('text').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
 
   window.addEventListener('message', (e) => {
     const m = e.data;
-    if (m.type === 'init') {
-      $('name').value = m.name || '';
-      $('ip').value = m.lastIp || '';
-      setLines(m.lines);
-      renderState(m.state);
-    } else if (m.type === 'state') {
-      renderState(m.state);
-    } else if (m.type === 'line') {
-      addLine(m.line);
-    } else if (m.type === 'lines') {
-      setLines(m.lines);
-    } else if (m.type === 'name') {
-      $('name').value = m.name || '';
-    } else if (m.type === 'notice') {
-      setNotice(m.text);
-    }
+    if (m.type === 'state') { state = m.state; render(false); }
+    else if (m.type === 'newGroup') openNewGroup();
   });
-
   vscode.postMessage({ type: 'ready' });
 </script>
 </body>

@@ -1,0 +1,198 @@
+import { test, before, after } from 'node:test';
+import * as assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { randomBytes } from 'crypto';
+import { ChatNode, cleanFileName, Msg, timing } from '../node';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lanchess-node-'));
+const nodes: ChatNode[] = [];
+
+before(() => {
+  timing.retryEveryMs = 100;
+  timing.onlineForMs = 1000;
+  timing.connectTimeoutMs = 1500;
+});
+
+after(() => {
+  for (const n of nodes) n.stop();
+  setTimeout(() => fs.rmSync(tmp, { recursive: true, force: true }), 200).unref();
+});
+
+function until(check: () => boolean, what: string, ms = 4000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    const tick = () => {
+      if (check()) return resolve();
+      if (Date.now() - start > ms) return reject(new Error('timeout: ' + what));
+      setTimeout(tick, 10);
+    };
+    tick();
+  });
+}
+
+let dirN = 0;
+async function makeNode(name: string, dir = path.join(tmp, `n${dirN++}`), port = 0) {
+  const n = new ChatNode({ dataDir: dir, name, port, discoveryPort: false });
+  const err = await n.start();
+  assert.equal(err, undefined);
+  nodes.push(n);
+  const got: { key: string; m: Msg; mine: boolean }[] = [];
+  n.on('message', (key, m, mine) => got.push({ key, m, mine }));
+  return { n, got, dir };
+}
+
+const texts = (got: { m: Msg }[], key?: string) =>
+  got.filter((x) => !x.m.system && (!key || x.m.key === key)).map((x) => x.m.text);
+
+test('add by IP, chat one-to-one, ticks, unread', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  const c = await a.n.addByAddress('127.0.0.1', b.n.port);
+  assert.equal(c.name, 'Bhushan');
+  await until(() => b.n.contacts().some((x) => x.name === 'Asha'), 'b knows a');
+
+  const keyAB = `d:${b.n.me.id}`;
+  const keyBA = `d:${a.n.me.id}`;
+  const sent = a.n.sendText(keyAB, '  hello  ')!;
+  assert.equal(sent.text, 'hello');
+  await until(() => texts(b.got).includes('hello'), 'b got hello');
+  assert.equal(b.got.find((x) => x.m.text === 'hello')!.key, keyBA);
+  // ✓✓ delivered
+  await until(() => a.n.messages(keyAB)[0].pending!.length === 0, 'delivered');
+
+  assert.equal(b.n.unreadTotal(), 1);
+  b.n.markRead(keyBA);
+  assert.equal(b.n.unreadTotal(), 0);
+
+  b.n.sendText(keyBA, 'hi Asha');
+  await until(() => texts(a.got).includes('hi Asha'), 'a got reply');
+  const list = a.n.chats();
+  assert.equal(list[0].key, keyAB);
+  assert.equal(list[0].last!.text, 'hi Asha');
+  assert.equal(list[0].online, true);
+});
+
+test('message to someone offline waits, and arrives when they come back', async () => {
+  const a = await makeNode('Asha');
+  const bDir = path.join(tmp, 'bob-offline');
+  const b = await makeNode('Bob', bDir);
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const bPort = b.n.port;
+  const bId = b.n.me.id;
+
+  b.n.stop(); // Bob closes VS Code
+  await until(() => !a.n.isOnline(bId), 'bob offline', 3000);
+  const m = a.n.sendText(`d:${bId}`, 'are you there?')!;
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(m.pending, [bId]); // not delivered yet
+
+  // Bob comes back (same data folder = same identity, same port).
+  const b2 = await makeNode('Bob', bDir, bPort);
+  assert.equal(b2.n.me.id, bId);
+  await until(() => texts(b2.got).includes('are you there?'), 'delivered later');
+  await until(() => a.n.messages(`d:${bId}`).at(-1)!.pending!.length === 0, 'ticks');
+
+  // Bob's chat history survived the restart.
+  b2.n.sendText(`d:${a.n.me.id}`, 'yes');
+  b2.n.saveNow();
+  const saved = JSON.parse(fs.readFileSync(path.join(bDir, 'store.json'), 'utf8'));
+  assert.ok(saved.chats[`d:${a.n.me.id}`].msgs.some((x: Msg) => x.text === 'yes'));
+});
+
+test('groups: create, everyone chats, add a person, leave', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  const c = await makeNode('Chetan');
+  const d = await makeNode('Dev');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', c.n.port);
+  await a.n.addByAddress('127.0.0.1', d.n.port);
+
+  const key = a.n.createGroup('Office', [b.n.me.id, c.n.me.id]);
+  await until(() => b.n.chats().some((x) => x.key === key && x.title === 'Office'), 'b has group');
+  await until(() => c.n.chats().some((x) => x.key === key), 'c has group');
+  assert.ok(b.got.some((x) => x.m.system && x.m.text === 'Asha added you to "Office".'));
+
+  // Bob never added Chetan, but can still reach him through the group.
+  b.n.sendText(key, 'hi team');
+  await until(() => texts(a.got, key).includes('hi team') && texts(c.got, key).includes('hi team'), 'group msg');
+  assert.equal(c.got.find((x) => x.m.text === 'hi team')!.m.fromName, 'Bob');
+  await until(() => b.n.messages(key).find((x) => x.text === 'hi team')!.pending!.length === 0, 'group ticks');
+
+  // Dev is added later and gets new messages.
+  a.n.addMembers(key.slice(2), [d.n.me.id]);
+  await until(() => d.n.chats().some((x) => x.key === key), 'd has group');
+  await until(() => c.got.some((x) => x.m.system && x.m.text === 'Asha added Dev.'), 'c sees add');
+  await until(() => b.n.groupMembers(key.slice(2)).length === 4, 'b sees 4 members');
+  c.n.sendText(key, 'welcome Dev');
+  await until(() => texts(d.got, key).includes('welcome Dev'), 'dev gets msg');
+
+  // Bob leaves.
+  b.n.leaveGroup(key.slice(2));
+  assert.equal(b.n.chats().some((x) => x.key === key), false);
+  await until(() => a.n.groupMembers(key.slice(2)).length === 3, 'a sees bob left');
+  assert.ok(a.got.some((x) => x.m.system && x.m.text === 'Bob left.'));
+  a.n.sendText(key, 'bye Bob');
+  await until(() => texts(c.got, key).includes('bye Bob'), 'c gets');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(texts(b.got, key).includes('bye Bob'), false);
+});
+
+test('files: share in a chat, the other person saves the same bytes', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const src = path.join(tmp, 'report.pdf');
+  const bytes = randomBytes(2 * 1024 * 1024 + 77);
+  fs.writeFileSync(src, bytes);
+
+  await a.n.sendFile(`d:${b.n.me.id}`, src);
+  await until(() => b.got.some((x) => x.m.file), 'file msg');
+  const f = b.got.find((x) => x.m.file)!.m.file!;
+  assert.deepEqual({ name: f.name, size: f.size }, { name: 'report.pdf', size: bytes.length });
+
+  const dest = path.join(tmp, 'bob-report.pdf');
+  let last = 0;
+  await b.n.downloadFile(f, dest, (done) => (last = done));
+  assert.ok(fs.readFileSync(dest).equals(bytes));
+  assert.equal(last, bytes.length);
+
+  // Sender saves own file too.
+  await a.n.downloadFile(f, path.join(tmp, 'asha-copy.pdf'));
+  assert.ok(fs.readFileSync(path.join(tmp, 'asha-copy.pdf')).equals(bytes));
+
+  // Too big.
+  const big = path.join(tmp, 'big.bin');
+  fs.writeFileSync(big, Buffer.alloc(0));
+  fs.truncateSync(big, 25 * 1024 * 1024 + 1);
+  await assert.rejects(a.n.sendFile(`d:${b.n.me.id}`, big), /bigger than 25 MB/);
+
+  // Sender offline: clear message.
+  a.n.stop();
+  await assert.rejects(b.n.downloadFile(f, path.join(tmp, 'x.pdf')), /offline/);
+});
+
+test('add by IP gives clear errors', async () => {
+  const a = await makeNode('Asha');
+  await assert.rejects(a.n.addByAddress('hello'), /not an IP address/);
+  const b = await makeNode('Bob');
+  const port = b.n.port;
+  b.n.stop();
+  await new Promise((r) => setTimeout(r, 100));
+  await assert.rejects(a.n.addByAddress('127.0.0.1', port), /not open|No answer|Could not reach/);
+});
+
+test('second window cannot start a second node on the same port', async () => {
+  const a = await makeNode('Asha');
+  const again = new ChatNode({ dataDir: path.join(tmp, 'again'), name: 'x', port: a.n.port, discoveryPort: false });
+  assert.match((await again.start())!, /already open in another VS Code window/);
+});
+
+test('file names cannot point to other folders', () => {
+  assert.equal(cleanFileName('..\\..\\Windows\\evil.exe'), 'evil.exe');
+  assert.equal(cleanFileName('../../etc/passwd'), 'passwd');
+  assert.equal(cleanFileName('a<b>:c?.txt'), 'a_b__c_.txt');
+  assert.equal(cleanFileName('..'), 'file');
+});

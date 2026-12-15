@@ -1,57 +1,46 @@
 # LAN Chess (VS Code extension)
 
-Group chat with other computers on the same Wi-Fi or network, right inside VS Code.
-Chess comes later; chat is the first feature.
+Chat with people and groups on the same Wi-Fi or office network, right inside VS Code, like WhatsApp.
+No server, no sign-up, no IP or code needed. (Chess comes later.)
 
-## How to chat
+## How it works
 
-**Start (host)**
-1. Click the **LAN Chess** icon on the left bar, type your name, and click **Host a chat**.
-2. The top of the chat shows **IP** and **Code**. Click **Copy** and send it to anyone you want in the chat.
-3. If Windows asks about the firewall, allow **Private networks**.
+- Install the extension. Click the **LAN Chess** icon on the left bar.
+- Everyone on the same network who has LAN Chess open shows up in your list **by themselves**.
+- Click a person to chat. Click **＋ Group** (or the group icon at the top) to make a group: type a name, tick people, **Create group**.
+- In a group, **⋯** lets you add people, see members, or leave.
+- **📎** shares a file (up to 25 MB). Others click **Save** on the file card.
 
-**Join**
-1. Type the IP address and code, and click **Join**.
-2. Everyone in the chat sees the same IP and code at the top, so anyone can invite more people.
+## Like WhatsApp
 
-**Enter** sends, **Shift+Enter** adds a new line. Up to 20 people.
-
-## Share files
-
-- Click **📎** next to the message box and pick one or more files (up to 25 MB each).
-- Everyone in the chat sees a file card. Click **Save**, choose where to save it, then **Open** or **Show in folder**.
-- Files are never opened by themselves. The host keeps shared files until the host ends the chat; then they are deleted.
-
-## Stays connected
-
-- If the network drops for a moment, the chat reconnects by itself and shows the messages you missed.
-- If someone reloads or restarts VS Code, they come back to the same chat automatically.
-- If the host restarts VS Code, everyone waits and reconnects when the host is back.
-- The chat only ends when you click **Leave** (the icon at the top of the chat).
-  When the host leaves, the chat ends for everyone.
-
-## Notifications
-
-New messages show a VS Code notification (with **Reply** and **Open chat**) when the chat panel is closed or
-VS Code is in the background. The status bar shows how many people are in the chat and how many new messages
-you have. Change this with the setting `lanChess.notifications` (`whenHidden`, `always`, `off`).
+- **Chats list:** people and groups with the last message, time, and a green count of new messages.
+- **✓ / ✓✓:** ✓ = sent, ✓✓ = delivered.
+- **Offline people:** your message waits on your computer and is delivered when they come back online.
+- **History is kept** on your computer, also after VS Code restarts.
+- **Notifications:** a VS Code notification with **Reply** / **Open chat** when you are not looking at that chat.
+- **Counts:** new messages show on the LAN Chess icon and in the status bar.
+- **⚙ (top of the panel):** change your name, notifications, add someone by IP.
 
 ## Good to know
 
-- All computers must be on the same network and use the same port (setting `lanChess.port`, default `47800`).
+- People who can't be found by themselves (some office networks block it): use **Add a person by IP address**
+  (⚙ menu, or the person icon above the People list). They must have LAN Chess open.
+- Windows may ask about the firewall the first time: allow **Private networks**.
+- Ports: `47800` for chatting and `47801` for finding people (setting `lanChess.port`). Everyone must use the same.
+- LAN Chess runs in one VS Code window at a time. Other windows show a note.
+- Files stay on the sender's computer until someone saves them, so the sender must be online to save a file.
 - Everyone must have the same version of the extension.
-- Messages go only between the computers in the chat (through the host). No internet server is used.
 
 ## Install
 
 `npm run package` makes `dist/vscode-chess-<version>.vsix`. In VS Code: Extensions → **…** → **Install from VSIX**.
 
-**Testing on one computer:** install the `.vsix` in your normal VS Code, then open this folder and press F5 for a
-second window. Host in one window and join from the other using IP `127.0.0.1`.
-
 ## For developers
 
-- `src/chatLink.ts`: the network part (plain TCP, one JSON message per line, ping to keep the line alive). No VS Code code inside, so it can be tested with Node.
-- `src/chatView.ts`: the sidebar panel (Host / Join form, invite bar, people, chat).
-- `src/extension.ts`: connects the two, saves the chat for restarts, notifications, status bar, commands.
+- `src/node.ts`: the network part. Finds people (UDP broadcast), talks to them (TCP, one JSON message per line),
+  keeps an outbox with delivery confirmations, groups, files, and saves everything in `store.json`.
+  No VS Code code inside, so it is tested with plain Node.
+- `src/chatView.ts`: the panel (chats list, chat, new group).
+- `src/peopleView.ts`: the People list (also carries the new-message count on the icon).
+- `src/extension.ts`: connects them, notifications, menus, file dialogs.
 - `npm test`: builds and runs the tests in `src/test/`.

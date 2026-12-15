@@ -1,8 +1,8 @@
 {
   "name": "vscode-chess",
   "displayName": "LAN Chess",
-  "description": "Chat (and later play chess) with another computer on the same network, inside VS Code.",
-  "version": "0.1.1",
+  "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
+  "version": "0.2.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -42,14 +42,31 @@
     "viewsWelcome": [
       {
         "view": "lanChess.people",
-        "contents": "Not in a chat yet."
+        "contents": "Looking for people on your network…\n[Add a person by IP address](command:lanChess.addByIp)"
       }
     ],
     "commands": [
       {
         "command": "lanChess.open",
-        "title": "Open Chat",
+        "title": "Open Chats",
         "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.openChat",
+        "title": "Open a Chat",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.newGroup",
+        "title": "New Group",
+        "category": "LAN Chess",
+        "icon": "$(organization)"
+      },
+      {
+        "command": "lanChess.addByIp",
+        "title": "Add a Person by IP Address",
+        "category": "LAN Chess",
+        "icon": "$(person-add)"
       },
       {
         "command": "lanChess.settings",
@@ -61,36 +78,30 @@
         "command": "lanChess.rename",
         "title": "Change My Name",
         "category": "LAN Chess"
-      },
-      {
-        "command": "lanChess.host",
-        "title": "Host a Chat",
-        "category": "LAN Chess"
-      },
-      {
-        "command": "lanChess.join",
-        "title": "Join a Chat",
-        "category": "LAN Chess"
-      },
-      {
-        "command": "lanChess.leave",
-        "title": "Leave Chat",
-        "category": "LAN Chess",
-        "icon": "$(debug-disconnect)",
-        "enablement": "lanChess.active"
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "lanChess.openChat",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
-          "command": "lanChess.settings",
+          "command": "lanChess.newGroup",
           "when": "view == lanChess.chat",
           "group": "navigation@0"
         },
         {
-          "command": "lanChess.leave",
-          "when": "view == lanChess.chat && lanChess.active",
+          "command": "lanChess.settings",
+          "when": "view == lanChess.chat",
           "group": "navigation@1"
+        },
+        {
+          "command": "lanChess.addByIp",
+          "when": "view == lanChess.people",
+          "group": "navigation@0"
         }
       ]
     },
@@ -102,7 +113,7 @@
           "default": 47800,
           "minimum": 1024,
           "maximum": 65535,
-          "description": "Network port used to host and join. All computers must use the same port."
+          "description": "Network port for chatting. All computers must use the same port. The next port (default 47801) is used to find people on the network. Reload VS Code after changing it."
         },
         "lanChess.notifications": {
           "type": "string",
@@ -112,7 +123,7 @@
             "off"
           ],
           "enumDescriptions": [
-            "Show a VS Code notification for new messages when the chat panel is closed or VS Code is in the background",
+            "Show a VS Code notification for new messages unless you are looking at that chat",
             "Show a notification for every new message",
             "Never show notifications"
           ],
@@ -126,7 +137,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
-    "package": "npm run compile && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && npx -y @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/vscode-chess-0.1.1.vsix"
+    "package": "npm run compile && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && npx -y @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/vscode-chess-0.2.0.vsix"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

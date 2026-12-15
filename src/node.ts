@@ -1,0 +1,1090 @@
+import * as net from 'net';
+import * as dgram from 'dgram';
+import * as os from 'os';
+import * as fs from 'fs';
+import * as path from 'path';
+import { randomBytes } from 'crypto';
+import { EventEmitter } from 'events';
+
+/**
+ * WhatsApp-style chat between computers on the same network, with no server.
+ *
+ * Every computer runs one "node":
+ *  - It tells the network "I am here" every few seconds (UDP broadcast), so
+ *    people show up in each other's contact list by themselves. People can
+ *    also be added by IP address, for networks that block broadcasts.
+ *  - It talks to other nodes directly over TCP (JSON, one message per line).
+ *  - Messages to someone who is offline wait in an "outbox" on the sender's
+ *    computer and are delivered when they come back. The receiver confirms
+ *    every item ("ack"), so nothing is lost and nothing is shown twice.
+ *  - Groups: the group's member list is sent to every member. A group message
+ *    is sent by the sender to each member.
+ *  - Files stay on the sender's computer. Others ask the sender for a file
+ *    when they click Save.
+ *
+ * Everything (contacts, groups, chats, outbox) is kept in store.json in
+ * `dataDir`, so it survives restarts. This file has no VS Code code, so it can
+ * be tested with plain Node.
+ */
+
+export const PROTOCOL = 'lanchess/4';
+export const DEFAULT_PORT = 47800;
+export const MAX_TEXT = 4000;
+export const MAX_NAME = 40;
+export const MAX_FILE = 25 * 1024 * 1024;
+const MAX_MSGS = 500;
+const MAX_GROUP = 50;
+const CHUNK = 48 * 1024;
+const MAX_LINE = 512 * 1024;
+const BATCH_BYTES = 200 * 1024;
+
+/** Timings; tests make them shorter. */
+export const timing = {
+  announceEveryMs: 5_000,
+  /** Someone counts as online if we heard from them this recently. */
+  onlineForMs: 16_000,
+  retryEveryMs: 4_000,
+  pingEveryMs: 15_000,
+  deadAfterMs: 45_000,
+  connectTimeoutMs: 6_000,
+};
+
+// ───────────────────────────── Types ─────────────────────────────
+
+export interface FileRef {
+  fid: string;
+  name: string;
+  size: number;
+  /** Id of the person whose computer has the file. */
+  owner: string;
+}
+
+export interface Msg {
+  mid: string;
+  /** Chat key: "d:<person id>" or "g:<group id>". */
+  key: string;
+  from: string;
+  fromName: string;
+  text: string;
+  time: number;
+  file?: FileRef;
+  /** My messages: people who have not received it yet. */
+  pending?: string[];
+  /** A line like "Bob left." */
+  system?: boolean;
+}
+
+export interface Contact {
+  id: string;
+  name: string;
+  ip: string;
+  port: number;
+  lastSeen: number;
+}
+
+export interface MemberRef {
+  id: string;
+  name: string;
+  ip?: string;
+  port?: number;
+}
+
+export interface Group {
+  gid: string;
+  name: string;
+  members: MemberRef[];
+  updated: number;
+  createdBy: string;
+}
+
+export interface ChatSummary {
+  key: string;
+  kind: 'direct' | 'group';
+  title: string;
+  online: boolean;
+  last?: Msg;
+  unread: number;
+  members?: MemberRef[];
+}
+
+/** Called while a file goes up or down: bytes done so far, and the total. */
+export type Progress = (done: number, total: number) => void;
+
+interface WireMsg {
+  mid: string;
+  /** "d" for a direct message, or "g:<group id>". */
+  to: string;
+  from: string;
+  fromName: string;
+  text: string;
+  time: number;
+  file?: FileRef;
+}
+
+type Item = { iid: string } & (
+  | { k: 'msg'; m: WireMsg }
+  | { k: 'group'; g: Group }
+  | { k: 'left'; gid: string; id: string; name: string; at: number }
+);
+
+type Wire =
+  | { t: 'hello'; p: string; id: string; name: string; port: number }
+  | { t: 'items'; items: Item[] }
+  | { t: 'ack'; iids: string[] }
+  | { t: 'fget'; req: string; fid: string }
+  | { t: 'fdata'; req: string; data: string }
+  | { t: 'fdone'; req: string }
+  | { t: 'ferr'; req: string; reason: string }
+  | { t: 'ping' };
+
+type Announce = { t: 'here' | 'gone'; p: string; id: string; name: string; port: number };
+
+interface Store {
+  v: 1;
+  me: { id: string; name: string };
+  contacts: Record<string, Contact>;
+  groups: Record<string, Group>;
+  chats: Record<string, { msgs: Msg[]; unread: number }>;
+  outbox: Record<string, Item[]>;
+}
+
+interface Conn {
+  socket: net.Socket;
+  id?: string;
+  lastHeard: number;
+  inflight: Set<string>;
+  onReady?: (id: string) => void;
+}
+
+interface Receiving {
+  conn: Conn;
+  out: fs.WriteStream;
+  got: number;
+  size: number;
+  progress?: Progress;
+  resolve: () => void;
+  reject: (e: Error) => void;
+}
+
+export interface NodeEvents {
+  /** Something changed: contacts, online, chats list, ticks. */
+  changed: [];
+  /** A new message in a chat (mine too). */
+  message: [key: string, msg: Msg, mine: boolean];
+}
+
+export interface NodeOptions {
+  /** Folder for store.json and shared files. */
+  dataDir: string;
+  name: string;
+  /** TCP port. 0 = any free port (tests). */
+  port?: number;
+  /** UDP port for "I am here" messages, or false to turn it off (tests). */
+  discoveryPort?: number | false;
+}
+
+// ───────────────────────────── Helpers ─────────────────────────────
+
+export function newId(): string {
+  return randomBytes(8).toString('hex');
+}
+
+const isId = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{16}$/.test(x);
+
+export function cleanName(name: unknown, fallback = 'Someone'): string {
+  const s = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
+  return s.slice(0, MAX_NAME) || fallback;
+}
+
+export function cleanText(text: unknown): string {
+  return typeof text === 'string' ? text.trim().slice(0, MAX_TEXT) : '';
+}
+
+/** A safe file name: no folders, no characters Windows does not allow. */
+export function cleanFileName(name: unknown): string {
+  const base = typeof name === 'string' ? (name.split(/[\\/]/).pop() ?? '') : '';
+  const s = base
+    .replace(/[\x00-\x1f<>:"|?*]/g, '_')
+    .replace(/^[\s.]+|[\s.]+$/g, '')
+    .slice(0, 120);
+  return s || 'file';
+}
+
+function cleanFile(f: unknown): FileRef | undefined {
+  const x = f as FileRef;
+  if (!x || !isId(x.fid) || !isId(x.owner)) return undefined;
+  const size = Number(x.size);
+  if (!Number.isInteger(size) || size < 0 || size > MAX_FILE) return undefined;
+  return { fid: x.fid, name: cleanFileName(x.name), size, owner: x.owner };
+}
+
+function cleanTime(t: unknown): number {
+  const n = Number(t);
+  const now = Date.now();
+  return Number.isFinite(n) && n > 0 && n < now + 86_400_000 ? n : now;
+}
+
+function cleanPort(p: unknown): number | undefined {
+  const n = Number(p);
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : undefined;
+}
+
+function cleanMember(m: unknown): MemberRef | undefined {
+  const x = m as MemberRef;
+  if (!x || !isId(x.id)) return undefined;
+  const r: MemberRef = { id: x.id, name: cleanName(x.name) };
+  if (typeof x.ip === 'string' && net.isIP(x.ip)) r.ip = x.ip;
+  const port = cleanPort(x.port);
+  if (port) r.port = port;
+  return r;
+}
+
+function cleanGroup(g: unknown): Group | undefined {
+  const x = g as Group;
+  if (!x || !isId(x.gid) || !Array.isArray(x.members)) return undefined;
+  const members = x.members
+    .slice(0, MAX_GROUP)
+    .map(cleanMember)
+    .filter((m): m is MemberRef => !!m);
+  return {
+    gid: x.gid,
+    name: cleanName(x.name, 'Group'),
+    members,
+    updated: Number(x.updated) || 0,
+    createdBy: isId(x.createdBy) ? x.createdBy : '',
+  };
+}
+
+/** IPv4 addresses of this computer that others on the network can reach. */
+export function localAddresses(): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+  }
+  return out;
+}
+
+/** Broadcast addresses of this computer's networks (like 192.168.1.255). */
+function broadcastAddresses(): string[] {
+  const out = new Set<string>(['255.255.255.255']);
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) {
+      if (a.family !== 'IPv4' || a.internal) continue;
+      const ip = a.address.split('.').map(Number);
+      const mask = a.netmask.split('.').map(Number);
+      out.add(ip.map((b, i) => (b & mask[i]) | (~mask[i] & 255)).join('.'));
+    }
+  }
+  return [...out];
+}
+
+function plainIp(addr: string | undefined): string {
+  return (addr ?? '').replace(/^::ffff:/, '');
+}
+
+/** Reads one JSON object per line from a socket. Bad or huge lines close the socket. */
+function onLines(socket: net.Socket, handle: (msg: Wire) => void) {
+  let buf = '';
+  socket.setEncoding('utf8');
+  socket.on('data', (chunk: string) => {
+    buf += chunk;
+    if (buf.length > MAX_LINE && !buf.includes('\n')) {
+      socket.destroy();
+      return;
+    }
+    let i: number;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      let msg: unknown;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        socket.destroy();
+        return;
+      }
+      if (msg && typeof msg === 'object' && typeof (msg as { t?: unknown }).t === 'string') handle(msg as Wire);
+    }
+  });
+}
+
+function write(socket: net.Socket, msg: Wire) {
+  if (!socket.destroyed && socket.writable) socket.write(JSON.stringify(msg) + '\n');
+}
+
+/** Like write(), but waits when the network is busy, so big files do not fill memory. */
+function writeAsync(socket: net.Socket, msg: Wire): Promise<void> {
+  if (socket.destroyed || !socket.writable) return Promise.reject(new Error('Connection lost.'));
+  if (socket.write(JSON.stringify(msg) + '\n')) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      socket.off('drain', ok);
+      socket.off('close', bad);
+    };
+    const ok = () => (done(), resolve());
+    const bad = () => (done(), reject(new Error('Connection lost.')));
+    socket.on('drain', ok);
+    socket.on('close', bad);
+  });
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ───────────────────────────── Node ─────────────────────────────
+
+export class ChatNode extends EventEmitter<NodeEvents> {
+  private store: Store;
+  private readonly storePath: string;
+  private readonly filesDir: string;
+  private readonly wantPort: number;
+  private readonly discoveryPort: number | false;
+
+  private server?: net.Server;
+  private udp?: dgram.Socket;
+  private timers: NodeJS.Timeout[] = [];
+  private conns = new Map<string, Conn>();
+  /** Every open connection, also those that have not said hello yet. */
+  private allConns = new Set<Conn>();
+  private connecting = new Set<string>();
+  private receiving = new Map<string, Receiving>();
+  private saveTimer?: NodeJS.Timeout;
+  private lastOnline = '';
+  private running = false;
+  /** The TCP port we listen on (after start). */
+  port = 0;
+
+  constructor(opts: NodeOptions) {
+    super();
+    this.storePath = path.join(opts.dataDir, 'store.json');
+    this.filesDir = path.join(opts.dataDir, 'files');
+    this.wantPort = opts.port ?? DEFAULT_PORT;
+    this.discoveryPort = opts.discoveryPort === undefined ? DEFAULT_PORT + 1 : opts.discoveryPort;
+    this.store = this.load();
+    this.store.me.name = cleanName(opts.name, 'Me');
+  }
+
+  get me() {
+    return { ...this.store.me };
+  }
+
+  // ── Saving ──
+
+  private load(): Store {
+    try {
+      const s = JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as Store;
+      if (s && s.v === 1 && isId(s.me?.id)) {
+        s.contacts ??= {};
+        s.groups ??= {};
+        s.chats ??= {};
+        s.outbox ??= {};
+        return s;
+      }
+    } catch {
+      // first run, or a broken file: start fresh
+    }
+    return { v: 1, me: { id: newId(), name: 'Me' }, contacts: {}, groups: {}, chats: {}, outbox: {} };
+  }
+
+  private saveSoon() {
+    if (!this.running) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.saveNow(), 300);
+  }
+
+  /** Write store.json now (safely: write a temp file, then rename). */
+  saveNow() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    if (!this.running) return;
+    try {
+      fs.mkdirSync(path.dirname(this.storePath), { recursive: true });
+      const tmp = this.storePath + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(this.store));
+      fs.renameSync(tmp, this.storePath);
+    } catch {
+      // disk problem; try again on the next change
+    }
+  }
+
+  private changed() {
+    this.saveSoon();
+    this.emit('changed');
+  }
+
+  // ── Start / stop ──
+
+  /** Start listening. Returns an error message to show, or undefined if all is fine. */
+  start(): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const server = net.createServer((socket) => this.attach(socket));
+      server.once('error', (err: NodeJS.ErrnoException) => {
+        resolve(
+          err.code === 'EADDRINUSE'
+            ? 'LAN Chess is already open in another VS Code window (or another program uses the port). Use that window to chat.'
+            : `Could not start: ${err.message}`
+        );
+      });
+      server.listen(this.wantPort, '0.0.0.0', () => {
+        this.server = server;
+        this.port = (server.address() as net.AddressInfo).port;
+        this.running = true;
+        server.on('error', () => undefined);
+        this.startDiscovery();
+        this.timers.push(setInterval(() => this.tick(), timing.retryEveryMs));
+        this.tick();
+        this.saveNow();
+        resolve(undefined);
+      });
+    });
+  }
+
+  /** VS Code is closing: say goodbye on the network, save, close everything. */
+  stop() {
+    if (!this.running) return;
+    this.announce('gone');
+    this.saveNow();
+    this.running = false;
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    for (const c of this.allConns) c.socket.destroy();
+    this.allConns.clear();
+    this.conns.clear();
+    for (const r of this.receiving.values()) r.reject(new Error('Closed.'));
+    this.server?.close();
+    this.server = undefined;
+    const udp = this.udp;
+    this.udp = undefined;
+    setTimeout(() => {
+      try {
+        udp?.close();
+      } catch {
+        /* already closed */
+      }
+    }, 50).unref();
+  }
+
+  get isRunning() {
+    return this.running;
+  }
+
+  // ── Finding people on the network ──
+
+  private startDiscovery() {
+    if (this.discoveryPort === false) return;
+    const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    udp.on('error', () => undefined); // people can still be added by IP
+    udp.on('message', (buf, rinfo) => this.onAnnounce(buf, rinfo.address));
+    udp.bind(this.discoveryPort, () => {
+      try {
+        udp.setBroadcast(true);
+      } catch {
+        /* not allowed here */
+      }
+      this.announce('here');
+    });
+    this.udp = udp;
+    this.timers.push(setInterval(() => this.announce('here'), timing.announceEveryMs));
+  }
+
+  private announce(t: 'here' | 'gone') {
+    const udp = this.udp;
+    if (!udp || this.discoveryPort === false) return;
+    const a: Announce = { t, p: PROTOCOL, id: this.store.me.id, name: this.store.me.name, port: this.port };
+    const buf = Buffer.from(JSON.stringify(a));
+    for (const addr of broadcastAddresses()) udp.send(buf, this.discoveryPort, addr, () => undefined);
+  }
+
+  private onAnnounce(buf: Buffer, ip: string) {
+    let a: Announce;
+    try {
+      a = JSON.parse(buf.toString('utf8')) as Announce;
+    } catch {
+      return;
+    }
+    if (!a || a.p !== PROTOCOL || !isId(a.id) || a.id === this.store.me.id) return;
+    const port = cleanPort(a.port);
+    if (!port) return;
+    if (a.t === 'gone') {
+      const c = this.store.contacts[a.id];
+      if (c) {
+        c.lastSeen = 0;
+        this.changed();
+      }
+      return;
+    }
+    this.seen(a.id, a.name, plainIp(ip), port);
+  }
+
+  /** We heard from someone: add or update them. */
+  private seen(id: string, name: unknown, ip: string, port: number) {
+    const c = this.store.contacts[id];
+    const clean = cleanName(name);
+    const wasOnline = this.isOnline(id);
+    if (!c) {
+      this.store.contacts[id] = { id, name: clean, ip, port, lastSeen: Date.now() };
+      this.changed();
+    } else {
+      const moved = c.name !== clean || c.ip !== ip || c.port !== port;
+      c.name = clean;
+      c.ip = ip;
+      c.port = port;
+      c.lastSeen = Date.now();
+      if (moved || !wasOnline) this.changed();
+    }
+    if (this.store.outbox[id]?.length) this.connectTo(id);
+  }
+
+  isOnline(id: string): boolean {
+    if (this.conns.has(id)) return true;
+    const c = this.store.contacts[id];
+    return !!c && Date.now() - c.lastSeen < timing.onlineForMs;
+  }
+
+  /** Every few seconds: retry deliveries, notice who went offline, ping. */
+  private tick() {
+    const now = Date.now();
+    for (const [id, items] of Object.entries(this.store.outbox)) if (items.length) this.connectTo(id);
+    for (const c of this.conns.values()) {
+      if (now - c.lastHeard > timing.deadAfterMs) c.socket.destroy();
+      else if (now - c.lastHeard > timing.pingEveryMs / 2) write(c.socket, { t: 'ping' });
+    }
+    const online = Object.keys(this.store.contacts)
+      .filter((id) => this.isOnline(id))
+      .sort()
+      .join(',');
+    if (online !== this.lastOnline) {
+      this.lastOnline = online;
+      this.emit('changed');
+    }
+  }
+
+  // ── Connections ──
+
+  private attach(socket: net.Socket, onReady?: (id: string) => void): Conn {
+    const conn: Conn = { socket, lastHeard: Date.now(), inflight: new Set(), onReady };
+    if (!this.running) {
+      socket.destroy();
+      return conn;
+    }
+    this.allConns.add(conn);
+    socket.setNoDelay(true);
+    socket.setKeepAlive(true, 10_000);
+    socket.on('error', () => undefined);
+    const helloTimer = setTimeout(() => {
+      if (!conn.id) socket.destroy();
+    }, timing.connectTimeoutMs);
+    socket.on('close', () => {
+      clearTimeout(helloTimer);
+      this.allConns.delete(conn);
+      for (const [req, r] of this.receiving) {
+        if (r.conn === conn) {
+          this.receiving.delete(req);
+          r.reject(new Error('Connection lost.'));
+        }
+      }
+      if (conn.id && this.conns.get(conn.id) === conn) {
+        this.conns.delete(conn.id);
+        this.emit('changed');
+      }
+    });
+    write(socket, { t: 'hello', p: PROTOCOL, id: this.store.me.id, name: this.store.me.name, port: this.port });
+    onLines(socket, (msg) => this.onWire(conn, msg));
+    return conn;
+  }
+
+  /** Make sure we have a connection to this person (if we know where they are). */
+  private connectTo(id: string) {
+    if (!this.running || this.conns.has(id) || this.connecting.has(id)) return;
+    const c = this.store.contacts[id];
+    if (!c?.ip || !c.port) return;
+    this.connecting.add(id);
+    const socket = net.connect({ host: c.ip, port: c.port });
+    const timer = setTimeout(() => socket.destroy(), timing.connectTimeoutMs);
+    socket.once('connect', () => clearTimeout(timer));
+    socket.once('close', () => {
+      clearTimeout(timer);
+      this.connecting.delete(id);
+    });
+    this.attach(socket, () => this.connecting.delete(id));
+  }
+
+  /** Wait until we are connected to this person, or give up. */
+  private async connection(id: string, waitMs = timing.connectTimeoutMs): Promise<Conn> {
+    const end = Date.now() + waitMs;
+    for (;;) {
+      const c = this.conns.get(id);
+      if (c) return c;
+      if (Date.now() > end) throw new Error(`${this.nameOf(id)} is offline right now.`);
+      this.connectTo(id);
+      await sleep(50);
+    }
+  }
+
+  private onWire(conn: Conn, msg: Wire) {
+    if (!this.running) return;
+    conn.lastHeard = Date.now();
+    if (!conn.id) {
+      if (msg.t !== 'hello' || msg.p !== PROTOCOL || !isId(msg.id) || msg.id === this.store.me.id) {
+        if (msg.t === 'hello') conn.socket.destroy();
+        return;
+      }
+      conn.id = msg.id;
+      const old = this.conns.get(msg.id);
+      this.conns.set(msg.id, conn);
+      if (old && old !== conn) old.socket.destroy();
+      const port = cleanPort(msg.port);
+      if (port) this.seen(msg.id, msg.name, plainIp(conn.socket.remoteAddress), port);
+      conn.onReady?.(msg.id);
+      this.flush(msg.id);
+      this.emit('changed');
+      return;
+    }
+    const peer = conn.id;
+    switch (msg.t) {
+      case 'items': {
+        const iids: string[] = [];
+        for (const item of Array.isArray(msg.items) ? msg.items : []) {
+          if (typeof item?.iid !== 'string') continue;
+          iids.push(item.iid.slice(0, 40));
+          this.onItem(peer, item);
+        }
+        write(conn.socket, { t: 'ack', iids });
+        this.changed();
+        break;
+      }
+      case 'ack':
+        this.onAck(peer, conn, Array.isArray(msg.iids) ? msg.iids : []);
+        break;
+      case 'fget':
+        void this.serveFile(conn, String(msg.req).slice(0, 40), String(msg.fid));
+        break;
+      case 'fdata': {
+        const r = this.receiving.get(String(msg.req));
+        if (!r) return;
+        const buf = Buffer.from(String(msg.data), 'base64');
+        r.got += buf.length;
+        if (r.got > r.size) return r.reject(new Error('The file did not arrive correctly.'));
+        r.out.write(buf);
+        r.progress?.(r.got, r.size);
+        break;
+      }
+      case 'fdone': {
+        const r = this.receiving.get(String(msg.req));
+        if (!r) return;
+        if (r.got !== r.size) return r.reject(new Error('The file did not arrive correctly.'));
+        r.out.end(() => r.resolve());
+        break;
+      }
+      case 'ferr':
+        this.receiving.get(String(msg.req))?.reject(new Error(cleanText(msg.reason) || 'Could not get the file.'));
+        break;
+    }
+  }
+
+  // ── Sending items (messages, group changes) reliably ──
+
+  private enqueue(peer: string, item: Item) {
+    (this.store.outbox[peer] ??= []).push(item);
+    this.saveSoon();
+    if (this.conns.has(peer)) this.flush(peer);
+    else this.connectTo(peer);
+  }
+
+  /** Send everything waiting for this person. */
+  private flush(peer: string) {
+    const conn = this.conns.get(peer);
+    const items = this.store.outbox[peer];
+    if (!conn || !items?.length) return;
+    let batch: Item[] = [];
+    let bytes = 0;
+    const send = () => {
+      if (batch.length) write(conn.socket, { t: 'items', items: batch });
+      batch = [];
+      bytes = 0;
+    };
+    for (const item of items) {
+      if (conn.inflight.has(item.iid)) continue;
+      conn.inflight.add(item.iid);
+      const size = JSON.stringify(item).length;
+      if (bytes + size > BATCH_BYTES) send();
+      batch.push(item);
+      bytes += size;
+    }
+    send();
+  }
+
+  private onAck(peer: string, conn: Conn, iids: unknown[]) {
+    const items = this.store.outbox[peer];
+    if (!items) return;
+    const done = new Set(iids.map(String));
+    const keep: Item[] = [];
+    for (const item of items) {
+      if (!done.has(item.iid)) {
+        keep.push(item);
+        continue;
+      }
+      conn.inflight.delete(item.iid);
+      if (item.k === 'msg') {
+        // Delivered: update the ticks on my copy.
+        const key = item.m.to === 'd' ? `d:${peer}` : item.m.to;
+        const m = this.store.chats[key]?.msgs.find((x) => x.mid === item.m.mid);
+        if (m?.pending) m.pending = m.pending.filter((p) => p !== peer);
+      }
+    }
+    if (keep.length) this.store.outbox[peer] = keep;
+    else delete this.store.outbox[peer];
+    this.changed();
+  }
+
+  /** Something arrived from `peer`. Safe to receive twice. */
+  private onItem(peer: string, item: Item) {
+    if (item.k === 'msg') {
+      const w = item.m;
+      if (!w || w.from !== peer || typeof w.mid !== 'string') return;
+      let key: string;
+      if (w.to === 'd') key = `d:${peer}`;
+      else if (typeof w.to === 'string' && isId(w.to.slice(2)) && w.to.startsWith('g:')) {
+        key = w.to;
+        const gid = w.to.slice(2);
+        // A message for a group we do not know yet: keep it; the group info follows.
+        this.store.groups[gid] ??= {
+          gid,
+          name: 'Group',
+          members: [{ id: peer, name: cleanName(w.fromName) }, { id: this.store.me.id, name: this.store.me.name }],
+          updated: 0,
+          createdBy: '',
+        };
+      } else return;
+      const m: Msg = {
+        mid: w.mid.slice(0, 40),
+        key,
+        from: peer,
+        fromName: cleanName(w.fromName),
+        text: cleanText(w.text),
+        time: cleanTime(w.time),
+      };
+      const file = cleanFile(w.file);
+      if (file && file.owner === peer) m.file = file;
+      if (!m.text && !m.file) return;
+      if (this.addMsg(m, true)) this.emit('message', key, m, false);
+      return;
+    }
+
+    if (item.k === 'group') {
+      const g = cleanGroup(item.g);
+      if (!g) return;
+      const ids = new Set(g.members.map((m) => m.id));
+      if (!ids.has(peer) || !ids.has(this.store.me.id)) return;
+      const old = this.store.groups[g.gid];
+      if (old && old.updated >= g.updated) return;
+      this.store.groups[g.gid] = g;
+      this.learnMembers(g);
+      const by = this.nameOf(peer);
+      if (!old || old.updated === 0) {
+        this.addSystem(`g:${g.gid}`, `${by} added you to "${g.name}".`);
+      } else {
+        const before = new Set(old.members.map((m) => m.id));
+        const added = g.members.filter((m) => !before.has(m.id)).map((m) => m.name);
+        if (added.length) this.addSystem(`g:${g.gid}`, `${by} added ${added.join(', ')}.`);
+        if (old.name !== g.name) this.addSystem(`g:${g.gid}`, `${by} renamed the group to "${g.name}".`);
+      }
+      return;
+    }
+
+    if (item.k === 'left') {
+      const g = this.store.groups[String(item.gid)];
+      if (!g || item.id !== peer) return;
+      if (!g.members.some((m) => m.id === peer)) return;
+      g.members = g.members.filter((m) => m.id !== peer);
+      g.updated = Math.max(g.updated, cleanTime(item.at));
+      this.addSystem(`g:${g.gid}`, `${cleanName(item.name)} left.`);
+    }
+  }
+
+  /** Group members we have never seen become contacts, so we can reach them. */
+  private learnMembers(g: Group) {
+    for (const m of g.members) {
+      if (m.id === this.store.me.id || this.store.contacts[m.id]) continue;
+      this.store.contacts[m.id] = { id: m.id, name: m.name, ip: m.ip ?? '', port: m.port ?? DEFAULT_PORT, lastSeen: 0 };
+    }
+  }
+
+  // ── Chats ──
+
+  private chat(key: string) {
+    return (this.store.chats[key] ??= { msgs: [], unread: 0 });
+  }
+
+  /** Adds a message in time order. Returns false if we already had it. */
+  private addMsg(m: Msg, countUnread: boolean): boolean {
+    const c = this.chat(m.key);
+    if (c.msgs.some((x) => x.mid === m.mid)) return false;
+    let i = c.msgs.length;
+    while (i > 0 && c.msgs[i - 1].time > m.time) i--;
+    c.msgs.splice(i, 0, m);
+    if (c.msgs.length > MAX_MSGS) c.msgs.splice(0, c.msgs.length - MAX_MSGS);
+    if (countUnread) c.unread++;
+    this.saveSoon();
+    return true;
+  }
+
+  private addSystem(key: string, text: string) {
+    const m: Msg = { mid: newId(), key, from: '', fromName: '', text, time: Date.now(), system: true };
+    this.addMsg(m, false);
+    this.emit('message', key, m, false);
+  }
+
+  nameOf(id: string): string {
+    if (id === this.store.me.id) return this.store.me.name;
+    return this.store.contacts[id]?.name ?? 'Someone';
+  }
+
+  private refOf(id: string): MemberRef {
+    if (id === this.store.me.id) return { id, name: this.store.me.name, port: this.port };
+    const c = this.store.contacts[id];
+    return c ? { id, name: c.name, ip: c.ip || undefined, port: c.port } : { id, name: 'Someone' };
+  }
+
+  private recipients(key: string): string[] {
+    if (key.startsWith('d:')) return [key.slice(2)];
+    const g = this.store.groups[key.slice(2)];
+    return g ? g.members.map((m) => m.id).filter((id) => id !== this.store.me.id) : [];
+  }
+
+  /** All chats for the list: people and groups, newest first. */
+  chats(): ChatSummary[] {
+    const out: ChatSummary[] = [];
+    for (const c of Object.values(this.store.contacts)) {
+      const key = `d:${c.id}`;
+      const ch = this.store.chats[key];
+      out.push({
+        key,
+        kind: 'direct',
+        title: c.name,
+        online: this.isOnline(c.id),
+        last: ch?.msgs[ch.msgs.length - 1],
+        unread: ch?.unread ?? 0,
+      });
+    }
+    for (const g of Object.values(this.store.groups)) {
+      const key = `g:${g.gid}`;
+      const ch = this.store.chats[key];
+      out.push({
+        key,
+        kind: 'group',
+        title: g.name,
+        online: g.members.some((m) => m.id !== this.store.me.id && this.isOnline(m.id)),
+        last: ch?.msgs[ch.msgs.length - 1],
+        unread: ch?.unread ?? 0,
+        members: g.members.map((m) => ({ id: m.id, name: this.nameOf(m.id) })),
+      });
+    }
+    return out.sort((a, b) => {
+      const ta = a.last?.time ?? 0;
+      const tb = b.last?.time ?? 0;
+      if (ta !== tb) return tb - ta;
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return a.title.localeCompare(b.title);
+    });
+  }
+
+  summary(key: string): ChatSummary | undefined {
+    return this.chats().find((c) => c.key === key);
+  }
+
+  messages(key: string): Msg[] {
+    return this.store.chats[key]?.msgs ?? [];
+  }
+
+  contacts(): (Contact & { online: boolean })[] {
+    return Object.values(this.store.contacts)
+      .map((c) => ({ ...c, online: this.isOnline(c.id) }))
+      .sort((a, b) => (a.online !== b.online ? (a.online ? -1 : 1) : a.name.localeCompare(b.name)));
+  }
+
+  markRead(key: string) {
+    const c = this.store.chats[key];
+    if (c?.unread) {
+      c.unread = 0;
+      this.changed();
+    }
+  }
+
+  unreadTotal(): number {
+    return Object.values(this.store.chats).reduce((n, c) => n + c.unread, 0);
+  }
+
+  // ── Doing things ──
+
+  setName(name: string) {
+    this.store.me.name = cleanName(name, 'Me');
+    this.announce('here');
+    this.changed();
+  }
+
+  /** Add someone by IP address (for networks where people do not show up by themselves). */
+  async addByAddress(ip: string, port = DEFAULT_PORT): Promise<Contact> {
+    if (!this.running) throw new Error('LAN Chess is not running in this window.');
+    ip = ip.trim();
+    if (!net.isIP(ip)) throw new Error('That is not an IP address (example: 192.168.1.20).');
+    return new Promise((resolve, reject) => {
+      const socket = net.connect({ host: ip, port });
+      const timer = setTimeout(() => {
+        socket.destroy();
+        reject(new Error(`No answer from ${ip}. Is LAN Chess open on that computer?`));
+      }, timing.connectTimeoutMs);
+      socket.once('error', (e: NodeJS.ErrnoException) => {
+        clearTimeout(timer);
+        reject(
+          new Error(e.code === 'ECONNREFUSED' ? `LAN Chess is not open on ${ip}.` : `Could not reach ${ip}: ${e.message}`)
+        );
+      });
+      this.attach(socket, (id) => {
+        clearTimeout(timer);
+        resolve({ ...this.store.contacts[id] });
+      });
+    });
+  }
+
+  /** Send a text message. Returns undefined if there is nothing to send. */
+  sendText(key: string, text: string): Msg | undefined {
+    const clean = cleanText(text);
+    if (!clean) return undefined;
+    return this.sendMsg(key, clean);
+  }
+
+  private sendMsg(key: string, text: string, file?: FileRef): Msg | undefined {
+    const to = this.recipients(key);
+    if (key.startsWith('g:') && !this.store.groups[key.slice(2)]) return undefined;
+    const me = this.store.me;
+    const m: Msg = { mid: newId(), key, from: me.id, fromName: me.name, text, time: Date.now(), pending: [...to] };
+    if (file) m.file = file;
+    this.addMsg(m, false);
+    const wire: WireMsg = { mid: m.mid, to: key.startsWith('d:') ? 'd' : key, from: me.id, fromName: me.name, text, time: m.time };
+    if (file) wire.file = file;
+    for (const peer of to) this.enqueue(peer, { iid: newId(), k: 'msg', m: wire });
+    this.emit('message', key, m, true);
+    this.changed();
+    return m;
+  }
+
+  /** Share a file (up to 25 MB) in a chat. It stays on this computer until someone saves it. */
+  async sendFile(key: string, filePath: string, progress?: Progress): Promise<Msg> {
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile()) throw new Error('This is not a file.');
+    if (stat.size > MAX_FILE) throw new Error('The file is bigger than 25 MB.');
+    const fid = newId();
+    await fs.promises.mkdir(this.filesDir, { recursive: true });
+    await fs.promises.copyFile(filePath, path.join(this.filesDir, fid));
+    progress?.(stat.size, stat.size);
+    const file: FileRef = { fid, name: cleanFileName(path.basename(filePath)), size: stat.size, owner: this.store.me.id };
+    const m = this.sendMsg(key, '', file);
+    if (!m) throw new Error('This chat is not available.');
+    return m;
+  }
+
+  /** Save a shared file. The person who shared it must be online. */
+  async downloadFile(file: FileRef, destPath: string, progress?: Progress): Promise<void> {
+    if (file.owner === this.store.me.id) {
+      await fs.promises.copyFile(path.join(this.filesDir, file.fid), destPath);
+      progress?.(file.size, file.size);
+      return;
+    }
+    const conn = await this.connection(file.owner);
+    const req = newId();
+    const part = destPath + '.part';
+    const out = fs.createWriteStream(part);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.receiving.set(req, { conn, out, got: 0, size: file.size, progress, resolve, reject });
+        out.on('error', (e) => reject(new Error(`Could not write the file: ${e.message}`)));
+        write(conn.socket, { t: 'fget', req, fid: file.fid });
+      });
+      this.receiving.delete(req);
+      await fs.promises.rename(part, destPath);
+    } catch (e) {
+      this.receiving.delete(req);
+      out.destroy();
+      await fs.promises.rm(part, { force: true }).catch(() => undefined);
+      if ((e as Error).message === 'Connection lost.') {
+        throw new Error(`${this.nameOf(file.owner)} went offline. Try again when they are back.`);
+      }
+      throw e;
+    }
+  }
+
+  private async serveFile(conn: Conn, req: string, fid: string) {
+    const p = path.join(this.filesDir, fid);
+    if (!isId(fid) || !fs.existsSync(p)) {
+      write(conn.socket, { t: 'ferr', req, reason: 'This file is no longer available.' });
+      return;
+    }
+    try {
+      const fh = await fs.promises.open(p, 'r');
+      try {
+        const buf = Buffer.alloc(CHUNK);
+        for (;;) {
+          const { bytesRead } = await fh.read(buf, 0, CHUNK, null);
+          if (bytesRead === 0) break;
+          await writeAsync(conn.socket, { t: 'fdata', req, data: buf.subarray(0, bytesRead).toString('base64') });
+        }
+      } finally {
+        await fh.close();
+      }
+      await writeAsync(conn.socket, { t: 'fdone', req });
+    } catch {
+      // they went away
+    }
+  }
+
+  // ── Groups ──
+
+  createGroup(name: string, memberIds: string[]): string {
+    const me = this.store.me.id;
+    const ids = [...new Set(memberIds.filter((id) => id !== me && this.store.contacts[id]))].slice(0, MAX_GROUP - 1);
+    const g: Group = {
+      gid: newId(),
+      name: cleanName(name, 'Group'),
+      members: [this.refOf(me), ...ids.map((id) => this.refOf(id))],
+      updated: Date.now(),
+      createdBy: me,
+    };
+    this.store.groups[g.gid] = g;
+    const key = `g:${g.gid}`;
+    this.chat(key);
+    this.addSystem(key, `You created "${g.name}".`);
+    for (const id of ids) this.enqueue(id, { iid: newId(), k: 'group', g });
+    this.changed();
+    return key;
+  }
+
+  addMembers(gid: string, memberIds: string[]) {
+    const g = this.store.groups[gid];
+    if (!g) return;
+    const have = new Set(g.members.map((m) => m.id));
+    const add = memberIds.filter((id) => !have.has(id) && this.store.contacts[id]);
+    if (!add.length || g.members.length + add.length > MAX_GROUP) return;
+    g.members = [...g.members.map((m) => (m.id === this.store.me.id ? this.refOf(m.id) : m)), ...add.map((id) => this.refOf(id))];
+    g.updated = Date.now();
+    this.addSystem(`g:${gid}`, `You added ${add.map((id) => this.nameOf(id)).join(', ')}.`);
+    for (const m of g.members) if (m.id !== this.store.me.id) this.enqueue(m.id, { iid: newId(), k: 'group', g });
+    this.changed();
+  }
+
+  leaveGroup(gid: string) {
+    const g = this.store.groups[gid];
+    if (!g) return;
+    const me = this.store.me;
+    for (const m of g.members) {
+      if (m.id !== me.id) this.enqueue(m.id, { iid: newId(), k: 'left', gid, id: me.id, name: me.name, at: Date.now() });
+    }
+    delete this.store.groups[gid];
+    delete this.store.chats[`g:${gid}`];
+    this.changed();
+  }
+
+  groupMembers(gid: string): MemberRef[] {
+    return this.store.groups[gid]?.members.map((m) => ({ id: m.id, name: this.nameOf(m.id) })) ?? [];
+  }
+}

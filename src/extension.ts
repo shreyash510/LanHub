@@ -1,23 +1,13 @@
 import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
-import { ChatLink, ChatMessage, cleanName, LinkState, MAX_FILE, Session, SharedFile } from './chatLink';
-import { ChatLine, ChatViewProvider } from './chatView';
+import { ChatNode, cleanName, DEFAULT_PORT, localAddresses, MAX_FILE, Msg } from './node';
+import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 
-const MAX_LINES = 300;
 const NAME_KEY = 'lanChess.name';
-const LAST_IP_KEY = 'lanChess.lastIp';
-/** Saved chats, so they come back after VS Code restarts. One per role. */
-const SAVED_KEY = { host: 'lanChess.hostSession', guest: 'lanChess.guestSession' } as const;
 
-interface Saved {
-  session: Session;
-  lines: ChatLine[];
-}
-
-let link: ChatLink | undefined;
-let flushSave: (() => Thenable<void>) | undefined;
+let node: ChatNode | undefined;
 
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -25,146 +15,100 @@ export function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function activate(context: vscode.ExtensionContext) {
-  // Files shared while hosting are kept here until the chat ends.
-  link = new ChatLink(path.join(context.globalStorageUri.fsPath, 'files'));
-  const chat = link;
+export async function activate(context: vscode.ExtensionContext) {
   const state = context.globalState;
-  let lines: ChatLine[] = [];
-  /** Role of the chat we are in (kept after it closes, to know which saved chat to delete). */
-  let role: 'host' | 'guest' | undefined;
-  let unread = 0;
-
   const config = () => vscode.workspace.getConfiguration('lanChess');
-  const port = () => config().get<number>('port', 47800);
   const getName = () => state.get<string>(NAME_KEY) || cleanName(os.userInfo().username);
-  const saveName = async (name: string) => {
-    if (name.trim()) await state.update(NAME_KEY, cleanName(name));
+  const port = config().get<number>('port', DEFAULT_PORT);
+
+  const chat = new ChatNode({
+    dataDir: context.globalStorageUri.fsPath,
+    name: getName(),
+    port,
+    discoveryPort: port + 1,
+  });
+  node = chat;
+
+  /** The chat open in the panel (undefined = the chats list). */
+  let openKey: string | undefined;
+  let startError: string | undefined;
+
+  // ── Panel, People list, status bar ──
+  const viewState = (): ViewState => {
+    const open = openKey ? chat.summary(openKey) : undefined;
+    return {
+      me: chat.me,
+      myIps: localAddresses(),
+      error: startError,
+      chats: chat.chats(),
+      open: open && openKey ? { summary: open, msgs: chat.messages(openKey) } : undefined,
+    };
   };
 
-  // ── Saving the chat ──
-  let saveTimer: NodeJS.Timeout | undefined;
-  const saveNow = (): Thenable<void> => {
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-    const session = chat.session();
-    if (!session) return Promise.resolve();
-    const saved: Saved = { session, lines: lines.slice(-MAX_LINES) };
-    return state.update(SAVED_KEY[session.role], saved);
-  };
-  const saveSoon = () => {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => void saveNow(), 500);
-  };
-  flushSave = saveNow;
-
-  // ── Status bar ──
+  const people = new PeopleView();
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   status.command = 'lanChess.open';
-  context.subscriptions.push(status);
-  const people = new PeopleView();
-  context.subscriptions.push(people);
+  context.subscriptions.push(people, status);
 
-  const updateStatus = () => {
-    people.setUnread(unread);
-    const s = chat.state;
-    if (s.kind !== 'room') {
-      status.hide();
-      return;
-    }
-    const count = s.members.length;
-    const icon = s.online ? '$(comment-discussion)' : '$(sync~spin)';
-    status.text = `${icon} ${count}` + (unread ? ` · ${unread} new` : '');
-    status.tooltip = s.online
-      ? `LAN Chess chat: ${count} ${count === 1 ? 'person' : 'people'}. Click to open.`
-      : 'LAN Chess chat: reconnecting…';
-    status.show();
+  /** Is the open chat in front of the user right now? */
+  const looking = () => !!openKey && view.isVisible() && vscode.window.state.focused;
+
+  let updateTimer: NodeJS.Timeout | undefined;
+  const update = () => {
+    clearTimeout(updateTimer);
+    updateTimer = setTimeout(() => {
+      if (looking() && openKey) chat.markRead(openKey);
+      view.update();
+      const list = chat.contacts();
+      people.setPeople(list);
+      const unread = chat.unreadTotal();
+      people.setUnread(unread);
+      const online = list.filter((p) => p.online).length;
+      status.text = `$(comment-discussion) ${online}` + (unread ? ` · ${unread} new` : '');
+      status.tooltip = `LAN Chess: ${online} online${unread ? `, ${unread} new message${unread === 1 ? '' : 's'}` : ''}. Click to open.`;
+      status.show();
+    }, 60);
   };
 
-  const addLine = (line: ChatLine) => {
-    lines.push(line);
-    if (lines.length > MAX_LINES) lines = lines.slice(-MAX_LINES);
-    view.addLine(line);
-    saveSoon();
-  };
-
-  /** A new chat starts with an empty screen. */
-  const resetLines = () => {
-    lines = [];
-    view.clearLines();
-  };
-
-  const changeName = async () => {
-    const name = await vscode.window.showInputBox({
-      title: 'Change my name',
-      prompt: 'Others in the chat see this name.',
-      value: getName(),
-      validateInput: (v) => (v.trim() ? undefined : 'Type a name'),
-    });
-    if (!name?.trim()) return;
-    await saveName(name);
-    chat.rename(getName());
-    view.setName(getName());
-  };
-
-  const host = async (name: string) => {
-    await saveName(name);
-    resetLines();
-    await chat.host(port(), getName());
-  };
-
-  const join = async (name: string, ip: string, code: string) => {
-    await saveName(name);
-    await state.update(LAST_IP_KEY, ip.trim());
-    resetLines();
-    await chat.join(ip, port(), code, getName());
-  };
-
-  const leave = async () => {
-    const s = chat.state;
-    if (s.kind === 'room' && s.role === 'host' && s.members.length > 1) {
-      const ok = await vscode.window.showWarningMessage(
-        'End the chat for everyone?',
-        { modal: true, detail: 'You are the host. When you leave, the chat closes for all people in it.' },
-        'End chat'
-      );
-      if (ok !== 'End chat') return;
-    }
-    chat.leave();
+  const openChat = (key: string) => {
+    if (!chat.summary(key)) return;
+    openKey = key;
+    chat.markRead(key);
+    view.reveal();
+    update();
   };
 
   // ── Notifications ──
-  const notify = async (m: ChatMessage) => {
+  const notify = async (key: string, m: Msg) => {
     const mode = config().get<string>('notifications', 'whenHidden');
     if (mode === 'off') return;
-    if (mode === 'whenHidden' && view.isVisible() && vscode.window.state.focused) return;
+    if (mode === 'whenHidden' && looking() && openKey === key) return;
+    const c = chat.summary(key);
+    const where = c?.kind === 'group' ? `${m.fromName} in ${c.title}` : m.fromName;
     if (m.file) {
       const pick = await vscode.window.showInformationMessage(
-        `📄 ${m.name} shared a file: ${m.file.name} (${fileSize(m.file.size)})`,
+        `📄 ${where} shared a file: ${m.file.name} (${fileSize(m.file.size)})`,
         'Save',
         'Open chat'
       );
-      if (pick === 'Save') void saveFile(m.file);
-      else if (pick === 'Open chat') view.reveal();
+      if (pick === 'Save') void saveFile(m.mid, key);
+      else if (pick === 'Open chat') openChat(key);
       return;
     }
     const text = m.text.length > 200 ? m.text.slice(0, 200) + '…' : m.text;
-    const pick = await vscode.window.showInformationMessage(`💬 ${m.name}: ${text}`, 'Reply', 'Open chat');
-    if (pick === 'Open chat') view.reveal();
+    const pick = await vscode.window.showInformationMessage(`💬 ${where}: ${text}`, 'Reply', 'Open chat');
+    if (pick === 'Open chat') openChat(key);
     else if (pick === 'Reply') {
       const reply = await vscode.window.showInputBox({
-        title: `Reply in LAN Chess chat`,
-        prompt: `${m.name}: ${text}`,
+        title: `Reply to ${c?.title ?? m.fromName}`,
+        prompt: `${m.fromName}: ${text}`,
         placeHolder: 'Type a message and press Enter',
       });
-      if (reply?.trim() && !chat.send(reply)) {
-        void vscode.window.showWarningMessage('Not connected right now, so the message was not sent.');
-      }
+      if (reply?.trim()) chat.sendText(key, reply);
     }
   };
 
   // ── Files ──
-  /** Runs a file transfer with a progress bar in a VS Code notification. */
   const withFileProgress = (title: string, run: (report: (done: number, total: number) => void) => Promise<void>) =>
     vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, async (p) => {
       let shown = 0;
@@ -178,13 +122,10 @@ export function activate(context: vscode.ExtensionContext) {
     });
 
   const shareFiles = async () => {
-    const s = chat.state;
-    if (s.kind !== 'room' || !s.online) {
-      view.notice('Not connected right now, so you cannot share a file.');
-      return;
-    }
+    const key = openKey;
+    if (!key) return;
     const picked = await vscode.window.showOpenDialog({
-      title: 'Share files with the chat (up to 25 MB each)',
+      title: 'Share files (up to 25 MB each)',
       openLabel: 'Share',
       canSelectMany: true,
     });
@@ -193,14 +134,19 @@ export function activate(context: vscode.ExtensionContext) {
       try {
         const size = (await vscode.workspace.fs.stat(uri)).size;
         if (size > MAX_FILE) throw new Error(`It is ${fileSize(size)}; the limit is 25 MB.`);
-        await withFileProgress(`Sharing ${name}`, (report) => chat.sendFile(uri.fsPath, report));
+        await withFileProgress(`Sharing ${name}`, async (report) => {
+          await chat.sendFile(key, uri.fsPath, report);
+        });
       } catch (e) {
         void vscode.window.showErrorMessage(`${name} was not shared. ${(e as Error).message}`);
       }
     }
   };
 
-  const saveFile = async (file: SharedFile) => {
+  const saveFile = async (mid: string, key = openKey) => {
+    const m = key ? chat.messages(key).find((x) => x.mid === mid) : undefined;
+    const file = m?.file;
+    if (!file) return;
     const dest = await vscode.window.showSaveDialog({
       title: `Save ${file.name}`,
       defaultUri: vscode.Uri.file(path.join(os.homedir(), 'Downloads', file.name)),
@@ -218,145 +164,166 @@ export function activate(context: vscode.ExtensionContext) {
     else if (pick === 'Show in folder') void vscode.commands.executeCommand('revealFileInOS', dest);
   };
 
+  // ── People and groups ──
+  const pickPeople = async (title: string, exclude: Set<string>) => {
+    const items = chat
+      .contacts()
+      .filter((c) => !exclude.has(c.id))
+      .map((c) => ({ label: c.name, description: c.online ? 'online' : 'offline', id: c.id }));
+    if (!items.length) {
+      void vscode.window.showInformationMessage('Nobody else to add yet.');
+      return [];
+    }
+    const picked = await vscode.window.showQuickPick(items, { title, canPickMany: true });
+    return (picked ?? []).map((p) => p.id);
+  };
+
+  const groupMenu = async () => {
+    const key = openKey;
+    if (!key?.startsWith('g:')) return;
+    const gid = key.slice(2);
+    const members = chat.groupMembers(gid);
+    const pick = await vscode.window.showQuickPick(
+      [
+        { id: 'add', label: '$(person-add) Add people' },
+        { id: 'members', label: '$(organization) Members', description: `${members.length}` },
+        { id: 'leave', label: '$(sign-out) Leave group' },
+      ],
+      { title: chat.summary(key)?.title }
+    );
+    if (pick?.id === 'add') {
+      const ids = await pickPeople('Add people to the group', new Set(members.map((m) => m.id)));
+      if (ids.length) chat.addMembers(gid, ids);
+    } else if (pick?.id === 'members') {
+      await vscode.window.showQuickPick(
+        members.map((m) => ({
+          label: m.id === chat.me.id ? `${m.name} (you)` : m.name,
+          description: m.id === chat.me.id ? '' : chat.isOnline(m.id) ? 'online' : 'offline',
+        })),
+        { title: 'Members' }
+      );
+    } else if (pick?.id === 'leave') {
+      const ok = await vscode.window.showWarningMessage(
+        `Leave "${chat.summary(key)?.title}"?`,
+        { modal: true, detail: 'You will stop getting its messages, and the chat is removed from your list.' },
+        'Leave'
+      );
+      if (ok === 'Leave') {
+        chat.leaveGroup(gid);
+        openKey = undefined;
+        update();
+      }
+    }
+  };
+
+  const addByIp = async () => {
+    const ip = await vscode.window.showInputBox({
+      title: 'Add a person by IP address',
+      prompt: 'Use this when people do not show up by themselves. They must have LAN Chess open.',
+      placeHolder: '192.168.1.20',
+      ignoreFocusOut: true,
+      validateInput: (v) => (v.trim() ? undefined : 'Type an IP address'),
+    });
+    if (!ip) return;
+    try {
+      const c = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `Looking for LAN Chess on ${ip.trim()}…` },
+        () => chat.addByAddress(ip, port)
+      );
+      openChat(`d:${c.id}`);
+    } catch (e) {
+      void vscode.window.showErrorMessage((e as Error).message);
+    }
+  };
+
+  const changeName = async () => {
+    const name = await vscode.window.showInputBox({
+      title: 'Change my name',
+      prompt: 'Others see this name.',
+      value: getName(),
+      validateInput: (v) => (v.trim() ? undefined : 'Type a name'),
+    });
+    if (!name?.trim()) return;
+    await state.update(NAME_KEY, cleanName(name));
+    chat.setName(getName());
+    update();
+  };
+
+  const settings = async () => {
+    const mode = config().get<string>('notifications', 'whenHidden');
+    const modeLabel: Record<string, string> = {
+      whenHidden: 'When I am not looking at that chat',
+      always: 'For every message',
+      off: 'Off',
+    };
+    const pick = await vscode.window.showQuickPick(
+      [
+        { id: 'name', label: '$(account) Change my name', description: getName() },
+        { id: 'notify', label: '$(bell) Notifications', description: modeLabel[mode] ?? mode },
+        { id: 'ip', label: '$(plug) Add a person by IP address' },
+        { id: 'all', label: '$(gear) All LAN Chess settings', description: 'port and more' },
+      ],
+      { title: 'LAN Chess: Profile & Settings' }
+    );
+    if (pick?.id === 'name') await changeName();
+    else if (pick?.id === 'ip') await addByIp();
+    else if (pick?.id === 'notify') {
+      const choice = await vscode.window.showQuickPick(
+        Object.entries(modeLabel).map(([id, label]) => ({ id, label, description: id === mode ? 'now' : '' })),
+        { title: 'Show a VS Code notification for new messages' }
+      );
+      if (choice) await config().update('notifications', choice.id, vscode.ConfigurationTarget.Global);
+    } else if (pick?.id === 'all') {
+      void vscode.commands.executeCommand('workbench.action.openSettings', '@ext:turbosoft.vscode-chess');
+    }
+  };
+
   const view = new ChatViewProvider({
-    shareFiles: () => void shareFiles(),
-    saveFile: (file) => void saveFile(file),
-    getState: () => chat.state,
-    getLines: () => lines,
-    getName,
-    getLastIp: () => state.get<string>(LAST_IP_KEY) ?? '',
-    host: (name) => void host(name),
-    join: (name, ip, code) => void join(name, ip, code),
-    leave: () => void leave(),
+    getState: viewState,
+    open: openChat,
+    back: () => {
+      openKey = undefined;
+      update();
+    },
     send: (text) => {
-      if (!chat.send(text)) view.notice('Not connected right now, so the message was not sent.');
+      if (openKey) chat.sendText(openKey, text);
     },
-    copyInvite: (text) => {
-      void vscode.env.clipboard.writeText(text);
-      void vscode.window.setStatusBarMessage('$(check) Copied. Paste it to the people you want to invite.', 3000);
+    shareFiles: () => void shareFiles(),
+    saveFile: (mid) => void saveFile(mid),
+    createGroup: (name, ids) => {
+      if (!name.trim() || !ids.length) return;
+      openChat(chat.createGroup(name, ids));
     },
-    onSeen: () => {
-      unread = 0;
-      updateStatus();
-    },
+    groupMenu: () => void groupMenu(),
+    addByIp: () => void addByIp(),
+    settings: () => void settings(),
+    onSeen: update,
   });
 
-  chat.on('state', (s: LinkState) => {
-    void vscode.commands.executeCommand('setContext', 'lanChess.active', s.kind !== 'idle');
-    if (s.kind === 'room') {
-      role = s.role;
-      saveSoon();
-    }
-    view.showState(s);
-    people.setState(s);
-    updateStatus();
-  });
-  chat.on('message', (m, mine) => {
-    addLine({ from: mine ? 'me' : 'them', name: m.name, text: m.text, time: m.time, file: m.file });
-    if (mine) return;
-    if (!view.isVisible() || !vscode.window.state.focused) {
-      unread++;
-      updateStatus();
-    }
-    void notify(m);
-  });
-  chat.on('notice', (text) => {
-    if (chat.state.kind === 'room') addLine({ from: 'system', name: '', text, time: Date.now() });
-    else view.notice(text);
-  });
-  chat.on('closed', (forget) => {
-    clearTimeout(saveTimer);
-    if (forget && role) void state.update(SAVED_KEY[role], undefined);
-    if (!forget) resetLines(); // another window has this chat
-    role = undefined;
-    unread = 0;
-    updateStatus();
+  chat.on('changed', update);
+  chat.on('message', (key, m, mine) => {
+    update();
+    if (!mine && !m.system) void notify(key, m);
   });
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, view),
     vscode.commands.registerCommand('lanChess.open', () => view.reveal()),
-    vscode.commands.registerCommand('lanChess.host', async () => {
+    vscode.commands.registerCommand('lanChess.openChat', (key: string) => openChat(key)),
+    vscode.commands.registerCommand('lanChess.newGroup', () => {
       view.reveal();
-      await host(getName());
+      setTimeout(() => view.showNewGroup(), 200);
     }),
-    vscode.commands.registerCommand('lanChess.join', async () => {
-      const ip = await vscode.window.showInputBox({
-        title: 'Join a chat (1/2)',
-        prompt: 'IP address of the computer that is hosting',
-        placeHolder: '192.168.1.20',
-        value: state.get<string>(LAST_IP_KEY) ?? '',
-        ignoreFocusOut: true,
-        validateInput: (v) => (v.trim() ? undefined : 'Type an IP address'),
-      });
-      if (!ip) return;
-      const code = await vscode.window.showInputBox({
-        title: 'Join a chat (2/2)',
-        prompt: 'The 4-digit code',
-        placeHolder: '1234',
-        ignoreFocusOut: true,
-        validateInput: (v) => (/^\d{4}$/.test(v.trim()) ? undefined : 'Type the 4-digit code'),
-      });
-      if (!code) return;
-      view.reveal();
-      await join(getName(), ip, code);
-    }),
-    vscode.commands.registerCommand('lanChess.leave', () => leave()),
+    vscode.commands.registerCommand('lanChess.addByIp', () => addByIp()),
     vscode.commands.registerCommand('lanChess.rename', () => changeName()),
-    vscode.commands.registerCommand('lanChess.settings', async () => {
-      const mode = config().get<string>('notifications', 'whenHidden');
-      const modeLabel: Record<string, string> = {
-        whenHidden: 'When the chat is closed',
-        always: 'For every message',
-        off: 'Off',
-      };
-      const pick = await vscode.window.showQuickPick(
-        [
-          { id: 'name', label: '$(account) Change my name', description: getName() },
-          { id: 'notify', label: '$(bell) Notifications', description: modeLabel[mode] ?? mode },
-          { id: 'all', label: '$(gear) All LAN Chess settings', description: 'port and more' },
-        ],
-        { title: 'LAN Chess: Profile & Settings', placeHolder: 'Choose what to change' }
-      );
-      if (pick?.id === 'name') await changeName();
-      else if (pick?.id === 'notify') {
-        const choice = await vscode.window.showQuickPick(
-          Object.entries(modeLabel).map(([id, label]) => ({ id, label, picked: id === mode, description: id === mode ? 'now' : '' })),
-          { title: 'Show a VS Code notification for new messages' }
-        );
-        if (choice) await config().update('notifications', choice.id, vscode.ConfigurationTarget.Global);
-      } else if (pick?.id === 'all') {
-        void vscode.commands.executeCommand('workbench.action.openSettings', '@ext:turbosoft.vscode-chess');
-      }
-    })
+    vscode.commands.registerCommand('lanChess.settings', () => settings()),
+    { dispose: () => chat.stop() }
   );
 
-  // ── Come back to the chat we were in before VS Code closed ──
-  void (async () => {
-    const savedHost = state.get<Saved>(SAVED_KEY.host);
-    if (savedHost?.session.role === 'host') {
-      lines = savedHost.lines ?? [];
-      role = 'host';
-      if (await chat.host(port(), getName(), savedHost.session)) {
-        view.showLines(lines);
-        return;
-      }
-      lines = [];
-    }
-    const savedGuest = state.get<Saved>(SAVED_KEY.guest);
-    if (savedGuest?.session.role === 'guest' && chat.state.kind === 'idle') {
-      const s = savedGuest.session;
-      lines = savedGuest.lines ?? [];
-      role = 'guest';
-      view.showLines(lines);
-      void chat.join(s.host, s.port, s.code, getName(), s);
-    }
-  })();
+  startError = await chat.start();
+  update();
 }
 
-export async function deactivate() {
-  // Save, then drop the connection without saying goodbye,
-  // so the others wait and we come back after the restart.
-  await flushSave?.();
-  link?.shutdown();
+export function deactivate() {
+  node?.stop();
 }

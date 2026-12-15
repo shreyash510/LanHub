@@ -1,25 +1,28 @@
 import * as vscode from 'vscode';
-import { LinkState, Member } from './chatLink';
+import { Contact } from './node';
+
+type Person = Contact & { online: boolean };
 
 /**
- * "People" list under the chat. It also carries the new-message count:
- * VS Code shows a list's count on the activity bar icon even before the chat
- * panel has been opened (a chat panel can only show it after it is opened).
+ * "People" list under the chat: who is on the network, online first.
+ * It also carries the new-message count: VS Code shows a list's count on the
+ * activity bar icon even before the chat panel has been opened.
  */
-export class PeopleView implements vscode.TreeDataProvider<Member> {
+export class PeopleView implements vscode.TreeDataProvider<Person> {
   static readonly viewId = 'lanChess.people';
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changed.event;
-  readonly tree: vscode.TreeView<Member>;
-  private state: LinkState = { kind: 'idle' };
+  readonly tree: vscode.TreeView<Person>;
+  private people: Person[] = [];
 
   constructor() {
     this.tree = vscode.window.createTreeView(PeopleView.viewId, { treeDataProvider: this });
   }
 
-  setState(s: LinkState) {
-    this.state = s;
-    this.tree.description = s.kind === 'room' ? (s.online ? `${s.members.length}` : 'reconnecting…') : undefined;
+  setPeople(people: Person[]) {
+    this.people = people;
+    const online = people.filter((p) => p.online).length;
+    this.tree.description = people.length ? `${online} online` : undefined;
     this.changed.fire();
   }
 
@@ -27,17 +30,19 @@ export class PeopleView implements vscode.TreeDataProvider<Member> {
     this.tree.badge = n > 0 ? { value: n, tooltip: `${n} new message${n === 1 ? '' : 's'}` } : undefined;
   }
 
-  getChildren(): Member[] {
-    return this.state.kind === 'room' ? this.state.members : [];
+  getChildren(): Person[] {
+    return this.people;
   }
 
-  getTreeItem(m: Member): vscode.TreeItem {
-    const s = this.state;
-    const me = s.kind === 'room' && m.id === s.myId;
-    const item = new vscode.TreeItem(m.name);
-    item.description = [m.host ? 'host' : '', me ? 'you' : ''].filter(Boolean).join(' · ');
-    item.iconPath = new vscode.ThemeIcon(m.host ? 'star-full' : 'person');
-    item.command = { command: 'lanChess.open', title: 'Open chat' };
+  getTreeItem(p: Person): vscode.TreeItem {
+    const item = new vscode.TreeItem(p.name);
+    item.description = p.online ? 'online' : 'offline';
+    item.iconPath = new vscode.ThemeIcon(
+      p.online ? 'circle-filled' : 'circle-outline',
+      p.online ? new vscode.ThemeColor('testing.iconPassed') : undefined
+    );
+    item.tooltip = p.ip ? `${p.name} · ${p.ip}` : p.name;
+    item.command = { command: 'lanChess.openChat', title: 'Chat', arguments: [`d:${p.id}`] };
     return item;
   }
 
