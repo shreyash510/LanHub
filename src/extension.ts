@@ -4,6 +4,7 @@ import * as path from 'path';
 import { ChatNode, cleanName, DEFAULT_PORT, localAddresses, MAX_FILE, Msg } from './node';
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
+import { Taskbar } from './taskbar';
 
 const NAME_KEY = 'lanChess.name';
 
@@ -50,6 +51,14 @@ export async function activate(context: vscode.ExtensionContext) {
   status.command = 'lanChess.open';
   context.subscriptions.push(people, status);
 
+  // Windows taskbar: flash + red count on the VS Code icon.
+  const taskbar = new Taskbar(
+    context.asAbsolutePath(path.join('media', 'taskbar.ps1')),
+    vscode.workspace.name ?? ''
+  );
+  context.subscriptions.push(taskbar);
+  const taskbarOn = () => config().get<boolean>('taskbar', true);
+
   /** Is the open chat in front of the user right now? */
   const looking = () => !!openKey && view.isVisible() && vscode.window.state.focused;
 
@@ -63,6 +72,7 @@ export async function activate(context: vscode.ExtensionContext) {
       people.setPeople(list);
       const unread = chat.unreadTotal();
       people.setUnread(unread);
+      taskbar.badge(taskbarOn() ? unread : 0);
       const online = list.filter((p) => p.online).length;
       status.text = `$(comment-discussion) ${online}` + (unread ? ` · ${unread} new` : '');
       status.tooltip = `LAN Chess: ${online} online${unread ? `, ${unread} new message${unread === 1 ? '' : 's'}` : ''}. Click to open.`;
@@ -303,7 +313,10 @@ export async function activate(context: vscode.ExtensionContext) {
   chat.on('changed', update);
   chat.on('message', (key, m, mine) => {
     update();
-    if (!mine && !m.system) void notify(key, m);
+    if (!mine && !m.system) {
+      void notify(key, m);
+      if (taskbarOn() && !vscode.window.state.focused) taskbar.flash();
+    }
   });
 
   context.subscriptions.push(
