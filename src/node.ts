@@ -513,6 +513,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         // Images we have not fetched yet (for example, VS Code closed while one was coming).
         for (const c of Object.values(this.store.chats)) for (const m of c.msgs) if (m.file) this.wantImage(m.file);
         this.timers.push(setInterval(() => this.tick(), timing.retryEveryMs));
+        this.timers.push(setInterval(() => { if (this.zone.ludoTimeouts()) this.zoneChanged(); }, 1000));
         this.tick();
         this.saveNow();
         resolve(undefined);
@@ -1700,6 +1701,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       for (const id of Object.keys(this.store.contacts)) if (this.isOnline(id)) this.connectTo(id);
       for (const id of this.zone.members()) this.connectTo(id);
       if (this.zone.sweep(timing.roomAwayMs)) this.zoneChanged();
+      if (this.zone.ludoTimeouts()) this.zoneChanged();
     }
     if (this.joined && !this.joined.online) this.connectTo(this.joined.owner);
   }

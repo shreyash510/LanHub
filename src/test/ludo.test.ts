@@ -69,22 +69,25 @@ test('ludo in the Zone: seats, start, rolls, extra roll on 6, pass when stuck, s
   act('bob', 'Bob', { a: 'roll' });
   assert.equal(zone.view()!.ludo!.dice, 0);
 
-  // Asha rolls 6: a piece comes out, and she rolls again.
+  // Asha rolls 6 with all pieces at home: one comes out by itself (all four choices are the same), and she rolls again.
+  act('owner1', 'Asha', { a: 'roll' });
+  v = zone.view()!;
+  assert.equal(v.ludo!.pieces[0][0], 0);
+  assert.equal(v.ludo!.dice, 0);
+  assert.equal(v.ludo!.turn, 0); // extra roll after a 6
+  // A 6 again: now there are two different choices (move the piece out there, or bring another out): she picks.
+  rolls.push(6);
   act('owner1', 'Asha', { a: 'roll' });
   v = zone.view()!;
   assert.equal(v.ludo!.dice, 6);
   assert.deepEqual(v.ludo!.movable, [0, 1, 2, 3]);
   move('owner1', 'Asha', 0);
-  v = zone.view()!;
-  assert.equal(v.ludo!.pieces[0][0], 0);
-  assert.equal(v.ludo!.turn, 0); // extra roll after a 6
+  assert.equal(zone.view()!.ludo!.pieces[0][0], 6);
+  // 4: only the piece on the board can move, so it moves by itself and the turn passes.
   rolls.push(4);
   act('owner1', 'Asha', { a: 'roll' });
-  move('owner1', 'Asha', 2); // still at home: not allowed with 4
-  assert.equal(zone.view()!.ludo!.dice, 4);
-  move('owner1', 'Asha', 0);
   v = zone.view()!;
-  assert.equal(v.ludo!.pieces[0][0], 4);
+  assert.equal(v.ludo!.pieces[0][0], 10);
   assert.equal(v.ludo!.turn, 1); // Bob's turn
 
   // Bob rolls 3 with all pieces at home: the turn passes by itself.
@@ -195,8 +198,38 @@ test('ludo player count: 2 sit opposite and start by themselves; 3; extra people
 });
 
 test('ludo rules hold in 300 random games (every roll and move checked)', async () => {
-  const { LUDO_SAFE, LUDO_START, trackSquare: sq } = await import('../ludo');
-  let games = 0, captures = 0, sixesPassed = 0, extraRolls = 0, stuckPasses = 0;
+  const { LUDO_SAFE, trackSquare: sq } = await import('../ludo');
+  const stats = { captures: 0, extraRolls: 0, stuckPasses: 0, sixesPassed: 0, autoMoves: 0, placesGames: 0 };
+  const allHome = (list: number[]) => list.length === 4 && list.every((p) => p === DONE);
+  const active = (pieces: number[][]) => pieces.map((l, i) => (l.length && !allHome(l) ? i : -1)).filter((i) => i >= 0);
+
+  /** Checks one move of `turn` by `d` from `before` to `after`. Returns { piece, to, caught }. */
+  function checkMove(before: number[][], after: number[][], turn: number, d: number) {
+    const changed = before[turn].map((p, i) => (after[turn][i] !== p ? i : -1)).filter((i) => i >= 0);
+    assert.equal(changed.length, 1, 'exactly one of my pieces moved');
+    const piece = changed[0];
+    const from = before[turn][piece];
+    assert.ok(from === -1 ? d === 6 : from + d <= DONE, 'the move is allowed');
+    const to = from === -1 ? 0 : from + d;
+    assert.equal(after[turn][piece], to, 'moved by the dice (or out with a 6)');
+    const land = sq(turn, to);
+    let caught = false;
+    before.forEach((list, s) => {
+      if (s === turn) return;
+      list.forEach((p, i) => {
+        if (after[s][i] === p) {
+          if (land !== undefined && !LUDO_SAFE.has(land)) assert.notEqual(sq(s, p), land, 'a piece on the landing square is caught');
+          return;
+        }
+        assert.equal(after[s][i], -1, 'others only change by being sent home');
+        assert.equal(sq(s, p), land);
+        assert.ok(!LUDO_SAFE.has(land!), 'never caught on a safe square');
+        caught = true;
+      });
+    });
+    return { piece, from, to, caught };
+  }
+
   for (let g = 0; g < 300; g++) {
     const size = 2 + (g % 3);
     const zone = new Zone('p0');
@@ -211,69 +244,120 @@ test('ludo rules hold in 300 random games (every roll and move checked)', async 
       assert.ok(++steps < 20000, 'game must end');
       const L = v.ludo!;
       const turn = L.turn;
-      assert.ok(L.seats[turn], 'turn is on a seated player');
+      assert.ok(active(L.pieces).includes(turn), 'only players still playing get a turn');
       const before = L.pieces.map((x) => [...x]);
-      const sixesBefore = v.chat.filter((l) => /three 6s/.test(l.text)).length;
+      const threeSixes = v.chat.filter((l) => /three 6s/.test(l.text)).length;
       zone.act(idOf(turn), 'x', { a: 'roll' });
       v = zone.view()!;
       const d = v.ludo!.last;
       assert.ok(d >= 1 && d <= 6, 'dice 1–6');
-      if (v.ludo!.dice === 0) {
-        // No move: three 6s in a row, or nothing could move.
-        if (v.chat.filter((l) => /three 6s/.test(l.text)).length > sixesBefore) { sixesPassed++; assert.equal(d, 6); }
+      let moved: ReturnType<typeof checkMove> | undefined;
+      const same = JSON.stringify(before) === JSON.stringify(v.ludo!.pieces);
+      if (!same) {
+        // Moved by itself: only one different choice was possible.
+        stats.autoMoves++;
+        moved = checkMove(before, v.ludo!.pieces, turn, d);
+        const choices = before[turn].filter((p) => (p === -1 ? d === 6 : p >= 0 && p < DONE && p + d <= DONE));
+        assert.equal(new Set(choices).size, 1, 'auto-move only with one choice');
+      } else if (v.ludo!.dice === 0) {
+        if (v.chat.filter((l) => /three 6s/.test(l.text)).length > threeSixes) { stats.sixesPassed++; assert.equal(d, 6); }
         else {
-          stuckPasses++;
-          for (const p of before[turn]) assert.ok(!(p === -1 ? d === 6 : p >= 0 && p < 56 && p + d <= 56), 'passed only when stuck');
+          stats.stuckPasses++;
+          for (const p of before[turn]) assert.ok(!(p === -1 ? d === 6 : p >= 0 && p < DONE && p + d <= DONE), 'passed only when stuck');
         }
         assert.notEqual(v.ludo!.turn, turn, 'turn passes');
         continue;
+      } else {
+        // A real choice: pick one at random.
+        const opts = v.ludo!.movable;
+        assert.ok(new Set(opts.map((i) => before[turn][i])).size > 1, 'asked only when there is a real choice');
+        const piece = opts[Math.floor(Math.random() * opts.length)];
+        zone.act(idOf(turn), 'x', { a: 'move', from: piece, to: piece, n: v.moves.length });
+        v = zone.view()!;
+        moved = checkMove(before, v.ludo!.pieces, turn, d);
       }
-      // Pick a random movable piece.
-      const opts = v.ludo!.movable;
-      assert.ok(opts.length > 0);
-      for (const i of opts) {
-        const p = before[turn][i];
-        assert.ok(p === -1 ? d === 6 : p + d <= 56, 'only allowed pieces offered');
-      }
-      const piece = opts[Math.floor(Math.random() * opts.length)];
-      zone.act(idOf(turn), 'x', { a: 'move', from: piece, to: piece, n: v.moves.length });
-      v = zone.view()!;
-      const after = v.ludo!.pieces;
-      const from = before[turn][piece];
-      const to = from === -1 ? 0 : from + d;
-      assert.equal(after[turn][piece], to, 'moved by the dice (or out with a 6)');
-      // Nothing else of mine moved; others only go back home when caught on a non-safe square.
-      before[turn].forEach((p, i) => { if (i !== piece) assert.equal(after[turn][i], p); });
-      const land = sq(turn, to);
-      let caught = false;
-      before.forEach((list, s) => {
-        if (s === turn) return;
-        list.forEach((p, i) => {
-          if (after[s][i] === p) {
-            if (land !== undefined && !LUDO_SAFE.has(land)) assert.notEqual(sq(s, p), land, 'must catch a piece on the landing square');
-            return;
-          }
-          assert.equal(after[s][i], -1, 'others only change by being sent home');
-          assert.equal(sq(s, p), land);
-          assert.ok(!LUDO_SAFE.has(land!), 'never caught on a safe square');
-          caught = true;
-        });
-      });
-      if (caught) captures++;
+      if (moved.caught) stats.captures++;
+      const finished = allHome(v.ludo!.pieces[turn]);
+      if (finished) assert.ok(v.ludo!.places.includes(turn), 'a finished player gets a place');
       if (v.state !== 'playing') {
-        assert.ok(after[turn].every((p) => p === 56), 'winner has all four home');
+        // Over when fewer than two are still playing; places in order, first place won.
+        const places = v.ludo!.places;
+        assert.equal(places.length, size, 'everyone has a place');
+        assert.ok(allHome(v.ludo!.pieces[places[0]]), 'the winner has all four home');
         assert.match(v.result!.text, /won: all four pieces home/);
+        if (size > 2) { stats.placesGames++; assert.match(v.result!.text, /Places: 1\./); }
         break;
       }
-      const again = d === 6 || caught || to === 56;
-      if (again) { extraRolls++; assert.equal(v.ludo!.turn, turn, 'extra roll'); }
+      const again = !finished && (d === 6 || moved.caught || moved.to === DONE);
+      if (again) { stats.extraRolls++; assert.equal(v.ludo!.turn, turn, 'extra roll'); }
       else assert.notEqual(v.ludo!.turn, turn, 'turn passes');
     }
-    games++;
   }
-  assert.equal(games, 300);
   // The interesting cases really happened.
-  assert.ok(captures > 50 && extraRolls > 100 && stuckPasses > 100 && sixesPassed > 0,
-    JSON.stringify({ captures, extraRolls, stuckPasses, sixesPassed }));
-  assert.deepEqual(LUDO_START, [0, 13, 26, 39]);
+  assert.ok(stats.captures > 50 && stats.extraRolls > 100 && stats.stuckPasses > 100 && stats.sixesPassed > 0 &&
+    stats.autoMoves > 100 && stats.placesGames > 100, JSON.stringify(stats));
+});
+
+test('ludo places: with 3 players the game goes on for 2nd place', () => {
+  const zone = new Zone('owner1');
+  const rolls: number[] = [];
+  zone.rollDice = () => rolls.shift() ?? 1;
+  zone.create('Asha', '0', 'ludo', 3);
+  const id = zone.info()!.id;
+  zone.act('bob', 'Bob', { a: 'join', id });
+  zone.act('cy', 'Cy', { a: 'join', id });
+  const lu = zone.save()!.lu!;
+  lu.pieces[0] = [DONE, DONE, DONE, 53]; // Asha (Red) one roll away
+  lu.pieces[1] = [DONE, DONE, DONE, 55]; // Bob (Green)
+  rolls.push(3);
+  zone.act('owner1', 'Asha', { a: 'roll' }); // only one choice: moves by itself
+  let v = zone.view()!;
+  assert.equal(v.state, 'playing', 'the others play on');
+  assert.deepEqual(v.ludo!.places, [0]);
+  assert.equal(v.ludo!.turn, 1); // finished players do not roll again
+  assert.ok(v.chat.some((l) => /Asha finished 1st/.test(l.text)));
+  rolls.push(1);
+  zone.act('bob', 'Bob', { a: 'roll' });
+  v = zone.view()!;
+  assert.equal(v.state, 'over');
+  assert.deepEqual(v.ludo!.places, [0, 1, 2]);
+  assert.match(v.result!.text, /Asha \(Red\) won: all four pieces home\. Places: 1\. Asha \(Red\), 2\. Bob \(Green\), 3\. Cy \(Yellow\)\./);
+});
+
+test('ludo turn timer: a slow turn is skipped; three in a row and you are out', () => {
+  const zone = new Zone('owner1');
+  zone.rollDice = () => 1;
+  zone.ludoTurnMs = 30_000;
+  zone.create('Asha', '0', 'ludo', 3);
+  const id = zone.info()!.id;
+  zone.act('bob', 'Bob', { a: 'join', id });
+  zone.act('cy', 'Cy', { a: 'join', id });
+  let v = zone.view()!;
+  assert.ok(v.ludo!.turnLeft > 29_000 && v.ludo!.turnLeft <= 30_000);
+  const t0 = Date.now();
+  assert.equal(zone.ludoTimeouts(t0 + 10_000), false); // still time
+  assert.equal(zone.ludoTimeouts(t0 + 31_000), true); // Asha too slow
+  v = zone.view()!;
+  assert.equal(v.ludo!.turn, 1);
+  assert.ok(v.chat.some((l) => /Asha's turn was skipped/.test(l.text)));
+  // Asha misses two more of her turns (Bob and Cy play).
+  for (let k = 0; k < 2; k++) {
+    zone.act('bob', 'Bob', { a: 'roll' }); // 1 with all at home: passes
+    zone.act('cy', 'Cy', { a: 'roll' });
+    assert.equal(zone.view()!.ludo!.turn, 0);
+    zone.ludoTimeouts(Date.now() + 31_000);
+  }
+  v = zone.view()!;
+  assert.deepEqual(v.ludo!.pieces[0], [], 'Asha is out of this game');
+  assert.ok(v.watchers.includes('Asha'), 'but still in the room');
+  assert.equal(v.state, 'playing', 'Bob and Cy play on');
+  // Doing something in time resets the count.
+  const z2 = new Zone('o');
+  z2.rollDice = () => 1;
+  z2.create('A', '0', 'ludo', 2);
+  z2.act('b', 'B', { a: 'join', id: z2.info()!.id });
+  z2.ludoTimeouts(Date.now() + 31_000); // A skipped once
+  z2.act('b', 'B', { a: 'roll' });
+  z2.act('o', 'A', { a: 'roll' }); // A acts: count back to 0
+  assert.equal(z2.save()!.lu!.missed![0], 0);
 });

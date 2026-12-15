@@ -105,6 +105,9 @@ export const ZONE_CSS = /* css */ `
   #zLPlayers span.pl { display: inline-flex; align-items: center; gap: 5px; }
   #zLPlayers .dot { width: 10px; height: 10px; border-radius: 50%; }
   #zLPlayers .now { font-weight: 700; text-decoration: underline; }
+  #zLTimer { margin-left: 6px; opacity: .75; font-variant-numeric: tabular-nums; }
+  #zLTimer.low { opacity: 1; font-weight: 700; }
+  .zplace { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line); }
   .zdie { font-size: 22px; line-height: 1; vertical-align: middle; margin-right: 4px; }
   .zmark { flex: none; width: 14px; text-align: center; font-weight: 700; font-size: 12px; }
   #zPromo { display: flex; align-items: center; gap: 6px; padding: 6px 0 0; font-size: 12px; }
@@ -479,6 +482,16 @@ export const ZONE_JS = String.raw`
     lTargets = new Map();
   }
 
+  let lTimer = null; // { left (ms), at (when we got it) }
+  function lTick() {
+    const t = document.getElementById('zLTimer');
+    if (!t || !lTimer) return;
+    const secs = Math.max(0, Math.ceil((lTimer.left - (Date.now() - lTimer.at)) / 1000));
+    t.textContent = '⏱ ' + secs + ' s';
+    t.classList.toggle('low', secs <= 10);
+  }
+  setInterval(lTick, 500);
+
   function renderLudo(r) {
     const z = state.zone, L = r.ludo, mine = zLudoSeat(r);
     // Players
@@ -488,7 +501,9 @@ export const ZONE_JS = String.raw`
       const span = el('span', 'pl' + (r.state === 'playing' && L.turn === i ? ' now' : ''));
       const dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px';
       span.append(dot, (s.id === state.me.id ? 'You' : s.name) + (s.online ? '' : ' (reconnecting…)'));
-      if (r.state === 'playing' && !L.pieces[i].length) span.append(' (out)');
+      const place = (L.places || []).indexOf(i);
+      if (place >= 0) span.append(' ', el('span', 'zplace', ['1st', '2nd', '3rd', '4th'][place]));
+      else if (r.state === 'playing' && !L.pieces[i].length) span.append(' (out)');
       pl.appendChild(span);
     });
     // Board: clear, then draw the pieces
@@ -532,6 +547,9 @@ export const ZONE_JS = String.raw`
     const shown = r.state === 'playing' ? (L.dice || L.last) : 0;
     if (shown) box.appendChild(el('span', 'zdie', DIE[shown] + '\uFE0E'));
     box.append(info);
+    // Turn timer: counts down here; the room owner's computer skips the turn at 0.
+    lTimer = r.state === 'playing' && L.turnLeft ? { left: L.turnLeft, at: Date.now() } : null;
+    if (lTimer) { box.appendChild(el('span', '', '')).id = 'zLTimer'; lTick(); }
 
     // Buttons
     const acts = $('zActs'); acts.textContent = '';
@@ -539,7 +557,7 @@ export const ZONE_JS = String.raw`
       const b = el('button', 'secondary' + (main ? ' main' : ''), label);
       b.onclick = fn; b.disabled = !!off || !z.online; acts.appendChild(b);
     };
-    if (r.state === 'playing' && mine >= 0) {
+    if (r.state === 'playing' && mine >= 0 && !(L.places || []).includes(mine)) {
       if (L.turn === mine && !L.dice) add('\uD83C\uDFB2 Roll', () => zAct({ a: 'roll' }), true);
       add(zAsk === 'resign' ? 'Sure? Give up' : 'Give up', () => zSure('resign', { a: 'resign' }));
     }
@@ -573,6 +591,7 @@ export const ZONE_JS = String.raw`
     let what = me ? 'You are playing' : 'You are watching';
     if (r.state === 'waiting') what = 'Waiting for someone to join';
     else if (r.state === 'over') what = r.result ? r.result.text : 'Game over';
+    else if (r.ludo && r.state === 'playing' && (r.ludo.places || []).includes(zLudoSeat(r))) what = 'You finished ' + ['1st', '2nd', '3rd', '4th'][r.ludo.places.indexOf(zLudoSeat(r))] + ' · others still playing';
     else if (r.ludo && r.state === 'playing' && r.ludo.turn === zLudoSeat(r)) what = 'Your turn';
     else if (me && !r.ludo && r.turn === me) what = 'Your turn' + (r.check ? ' · check' : '');
     else if (me && r.drawBy && r.drawBy !== me) what = 'They offer a draw';

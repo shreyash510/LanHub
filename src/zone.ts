@@ -38,6 +38,12 @@ export interface LudoState {
   last: number;
   lastBy: number;
   again: number[];
+  /** Seats in the order they got all four pieces home (1st, 2nd, …). */
+  places?: number[];
+  /** When the current turn started (for the turn timer). */
+  turnAt?: number;
+  /** Turns skipped in a row because time ran out, per seat. */
+  missed?: number[];
 }
 
 /** What the people in a Ludo room see. */
@@ -53,6 +59,10 @@ export interface LudoView {
   /** Pieces the player whose turn it is can move with this roll. */
   movable: number[];
   again: number[];
+  /** Seats in finishing order. */
+  places: number[];
+  /** Milliseconds left in this turn (0 when no game is going on). */
+  turnLeft: number;
 }
 const MAX_ROOM_CHAT = 100;
 
@@ -181,6 +191,32 @@ export interface Room {
 export class Zone {
   /** Ludo dice (tests can set fixed rolls). */
   rollDice: () => number = () => randomInt(1, 7);
+  /** Ludo: time for one turn; then it is skipped. After this many skips in a row, the player is out. */
+  ludoTurnMs = 30_000;
+  ludoMaxMissed = 3;
+
+  /** Ludo: skip the turn of someone who did nothing in time. Returns true if anything changed. */
+  ludoTimeouts(now = Date.now()): boolean {
+    const room = this.room;
+    const lu = room?.lu;
+    if (!room || !lu || room.state !== 'playing') return false;
+    if (now - (lu.turnAt ?? now) < this.ludoTurnMs) return false;
+    const seat = lu.turn;
+    const p = lu.seats[seat];
+    if (!p) return false;
+    lu.missed ??= [0, 0, 0, 0];
+    lu.missed[seat]++;
+    if (lu.missed[seat] >= this.ludoMaxMissed) {
+      // Away too long: out of this game, but still in the room to watch.
+      this.ludoOut(room, lu, seat, `${p.name} was away`);
+      room.watch.push(p);
+      this.addLine(room, `${p.name} missed ${this.ludoMaxMissed} turns in a row and is out of this game.`);
+    } else {
+      this.addLine(room, `${p.name}'s turn was skipped (no move in ${Math.round(this.ludoTurnMs / 1000)} seconds).`);
+      this.ludoPass(lu);
+    }
+    return true;
+  }
 
   /** The room I own, if any. */
   private room?: Room;
@@ -489,10 +525,14 @@ export class Zone {
         }
         break;
       case 'roll':
-        if (room.state === 'playing' && lu.turn === seat && lu.dice === 0) this.ludoRoll(room, lu, seat);
+        if (room.state === 'playing' && lu.turn === seat && lu.dice === 0) {
+          if (lu.missed) lu.missed[seat] = 0;
+          this.ludoRoll(room, lu, seat);
+        }
         break;
       case 'move':
         if (room.state === 'playing' && lu.turn === seat && lu.dice > 0 && action.n === room.moves.length) {
+          if (lu.missed) lu.missed[seat] = 0;
           this.ludoMovePiece(room, lu, seat, action.from);
         }
         break;
@@ -510,6 +550,9 @@ export class Zone {
     lu.last = 0;
     lu.lastBy = lu.turn;
     lu.again = [];
+    lu.places = [];
+    lu.missed = [0, 0, 0, 0];
+    lu.turnAt = Date.now();
     this.addLine(room, `New game. ${lu.seats[lu.turn]!.name} (${LUDO_NAMES[lu.turn]}) starts. Roll a 6 to bring a piece out.`);
   }
 
@@ -523,8 +566,12 @@ export class Zone {
       this.addLine(room, `${lu.seats[seat]!.name} rolled three 6s in a row, so the turn passes.`);
       return this.ludoPass(lu);
     }
-    if (!movable(lu.pieces[seat], d).length) return this.ludoPass(lu); // no move possible
+    const can = movable(lu.pieces[seat], d);
+    if (!can.length) return this.ludoPass(lu); // no move possible
     lu.dice = d;
+    lu.turnAt = Date.now();
+    // Only one possible move (or several pieces on the same place): make it by itself.
+    if (new Set(can.map((i) => lu.pieces[seat][i])).size === 1) this.ludoMovePiece(room, lu, seat, can[0]);
   }
 
   private ludoMovePiece(room: Room, lu: LudoState, seat: number, piece: number) {
@@ -537,13 +584,15 @@ export class Zone {
     const me = lu.seats[seat]!.name;
     for (const s of r.caught) this.addLine(room, `${me} sent a ${LUDO_NAMES[s]} piece back home.`);
     if (r.won) {
-      room.state = 'over';
-      room.result = { text: `${me} (${LUDO_NAMES[seat]}) won: all four pieces home.` };
-      lu.again = [];
-      this.addLine(room, room.result.text);
-      return;
+      // All four home: this player gets a place; the others play on for the next places.
+      lu.places ??= [];
+      lu.places.push(seat);
+      if (ludoActive(lu).length < 2) return this.ludoEnd(room, lu, 'all four pieces home');
+      this.addLine(room, `${me} finished ${ORDINAL[lu.places.length - 1]}!`);
+      return this.ludoPass(lu);
     }
     // A 6, catching someone, or reaching the middle: roll again.
+    lu.turnAt = Date.now();
     if (dice === 6 || r.caught.length || r.home) return;
     this.ludoPass(lu);
   }
@@ -551,7 +600,25 @@ export class Zone {
   private ludoPass(lu: LudoState) {
     lu.dice = 0;
     lu.sixes = 0;
-    lu.turn = nextSeat(lu.pieces.map((list) => list.length > 0), lu.turn);
+    lu.turnAt = Date.now();
+    const playing = [0, 1, 2, 3].map((i) => ludoActive(lu).includes(i));
+    lu.turn = nextSeat(playing, lu.turn);
+  }
+
+  /** Game over: the last one still playing takes the last place; the first place wins. */
+  private ludoEnd(room: Room, lu: LudoState, why: string) {
+    lu.places ??= [];
+    const rest = ludoActive(lu);
+    if (rest.length === 1) lu.places.push(rest[0]);
+    room.state = 'over';
+    lu.dice = 0;
+    lu.again = [];
+    const name = (s: number) => `${lu.seats[s]?.name ?? 'Someone'} (${LUDO_NAMES[s]})`;
+    const first = lu.places[0];
+    let text = first === undefined ? 'The game was stopped.' : `${name(first)} won: ${why}.`;
+    if (lu.places.length > 2) text += ' Places: ' + lu.places.map((s, i) => `${i + 1}. ${name(s)}`).join(', ') + '.';
+    room.result = { text };
+    this.addLine(room, text);
   }
 
   /** A player leaves the game (left the room, or gave up). */
@@ -560,13 +627,9 @@ export class Zone {
     lu.again = lu.again.filter((x) => x !== seat);
     if (room.state !== 'playing') return;
     lu.pieces[seat] = [];
-    const left = lu.pieces.map((list, i) => (list.length ? i : -1)).filter((i) => i >= 0);
-    if (left.length < 2) {
-      room.state = 'over';
-      const winner = left.length ? lu.seats[left[0]] : undefined;
-      room.result = { text: winner ? `${winner.name} (${LUDO_NAMES[left[0]]}) won: ${why}.` : 'The game was stopped.' };
-      this.addLine(room, room.result.text);
-      return;
+    if (ludoActive(lu).length < 2) {
+      // Someone who already finished keeps the win; otherwise the one left wins.
+      return this.ludoEnd(room, lu, lu.places?.length ? 'all four pieces home' : why);
     }
     if (lu.turn === seat) this.ludoPass(lu);
   }
@@ -608,6 +671,8 @@ export class Zone {
           lastBy: lu.lastBy,
           movable: r.state === 'playing' && lu.dice > 0 ? movable(lu.pieces[lu.turn], lu.dice) : [],
           again: lu.again,
+          places: lu.places ?? [],
+          turnLeft: r.state === 'playing' ? Math.max(0, (lu.turnAt ?? Date.now()) + this.ludoTurnMs - Date.now()) : 0,
         },
       };
     }
@@ -724,6 +789,12 @@ export function ludoColors(first: number, size: number): number[] {
   if (size === 2) return [first, (first + 2) % 4];
   return Array.from({ length: size === 3 ? 3 : 4 }, (_, k) => (first + k) % 4);
 }
+/** Seats still playing: they have pieces and not all of them are home. */
+function ludoActive(lu: LudoState): number[] {
+  return lu.pieces.map((list, i) => (list.length && !list.every((q) => q === DONE) ? i : -1)).filter((i) => i >= 0);
+}
+const ORDINAL = ['1st', '2nd', '3rd', '4th'];
+
 /** Rooms saved before the player count existed are for 4. */
 const ludoSize = (lu: LudoState) => lu.size ?? 4;
 const ludoAllowed = (lu: LudoState) => lu.allowed ?? [0, 1, 2, 3];
@@ -745,6 +816,8 @@ function cleanLudo(x: unknown): LudoView | undefined {
     lastBy: l.lastBy,
     movable: Array.isArray(l.movable) ? l.movable.filter((i) => int(i, 0, 3)) : [],
     again: Array.isArray(l.again) ? l.again.filter((i) => int(i, 0, 3)) : [],
+    places: Array.isArray(l.places) ? l.places.filter((i) => int(i, 0, 3)).slice(0, 4) : [],
+    turnLeft: int(l.turnLeft, 0, 600_000) ? l.turnLeft : 0,
   };
 }
 

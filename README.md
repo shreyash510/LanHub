@@ -68,8 +68,10 @@ Click **Zone** (before **＋ Group**). The Zone always opens on **games and room
   when that many have joined. With 2 players you sit opposite each other (like Red and Yellow). Click **🎲 Roll**; you need a **6** to bring a
   piece out. A 6, catching someone or reaching the middle gives another roll; three 6s in a row end your turn.
   Landing on someone sends their piece home (not on ★ or start squares). You need the exact number to reach the
-  middle. First with all 4 pieces home wins. Your pieces that can move are ringed: click one. No possible move:
-  the turn passes by itself. The dice are rolled on the room owner's computer.
+  middle. First with all 4 pieces home wins; with 3 or 4 players the others play on for **2nd and 3rd place**.
+  Your pieces that can move are ringed: click one. When only **one move** is possible, it is made by itself.
+  No possible move: the turn passes by itself. Each turn has **30 seconds** (countdown shown); then it is skipped,
+  and after 3 skipped turns in a row that player is out of the game (they can still watch). The dice are rolled on the room owner's computer.
 - **Your game:** if you are in a room, a card shows it (for example "Your turn") with **Open**.
 - **←** on the board goes back to games and rooms; **←** there goes back to your chats.
 - **Create a room:** pick the **game** and your **color** in the dropdowns, then **Create room**. Everyone on the
