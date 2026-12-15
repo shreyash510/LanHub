@@ -57,11 +57,15 @@ Hover a message and click **☺**, then pick 👍 ❤️ 😂 😮 😢 🙏. Re
 (hover to see who). One reaction per person: pick another to change it, the same one again to take it away.
 You get a notification when someone reacts to your message.
 
-## Zone (chess, tic-tac-toe and Ludo)
+## Zone (chess, tic-tac-toe, Ludo and Snake)
 
 Click **Zone** (before **＋ Group**). The Zone always opens on **games and rooms**, never straight on a board:
 
-- **Games:** ♞ **Chess**, # **Tic-tac-toe** and ⚄ **Ludo**. Click a game to see its rooms.
+- **Games:** ♞ **Chess**, # **Tic-tac-toe**, ⚄ **Ludo** and 🐍 **Snake**. Click a game to see its rooms.
+- **Snake (2 to 4 players, all at once):** pick your color and how many players; it starts by itself when they
+  have all joined, after a 3-2-1 countdown. Steer with the **arrow keys** (or W A S D, or the ▲◀▼▶ buttons). Eat 🍎 to
+  grow. **No walls:** go off one side and come back on the other. You crash by biting yourself or running into
+  another snake (head to head: both crash). The last snake left wins. The room owner's computer runs the game.
 - **Tic-tac-toe:** X goes first; three in a row wins; a full board is a draw. Click an empty square to play.
   **Play again** swaps who is X. (No draw offers: a full board is already a draw.)
 - **Ludo (2 to 4 players):** pick your color and how many **players** (2, 3 or 4). The game starts by itself

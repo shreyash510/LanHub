@@ -1,6 +1,7 @@
 import { randomBytes, randomInt } from 'crypto';
 import { Color, End, findEnd, inCheck, legalMoves, Move, moveText, other, play, Position, positionKey, START } from './chess';
 import { DONE, LUDO_NAMES, ludoMove, movable, nextSeat, YARD } from './ludo';
+import { Dir, isDir, SNAKE_H, SNAKE_W, SnakeBoard, snakesAlive, snakeStart, snakeStep, snakeTurn } from './snake';
 import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner } from './ttt';
 
 /**
@@ -17,9 +18,34 @@ import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner
 export const MAX_ROOM_TEXT = 500;
 
 /** The games of the Zone. Rooms from before games existed are chess. */
-export type GameId = 'chess' | 'ttt' | 'ludo';
-export const isGame = (g: unknown): g is GameId => g === 'chess' || g === 'ttt' || g === 'ludo';
-export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo' };
+export type GameId = 'chess' | 'ttt' | 'ludo' | 'snake';
+export const isGame = (g: unknown): g is GameId => g === 'chess' || g === 'ttt' || g === 'ludo' || g === 'snake';
+export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo', snake: 'Snake' };
+
+/** Snake in a room (2–4 players, all at the same time). Seats like Ludo: 0 Red … 3 Blue. */
+export interface SnakeRoom {
+  seats: (Person | null)[];
+  size: number;
+  allowed: number[];
+  board?: SnakeBoard;
+  /** The game starts moving at this time (after the countdown). */
+  startAt?: number;
+  again: number[];
+}
+
+/** What the people in a Snake room see. */
+export interface SnakeView {
+  seats: (Seat | null)[];
+  size: number;
+  allowed: number[];
+  w: number;
+  h: number;
+  snakes: ({ body: number[]; alive: boolean; score: number; dir: Dir } | null)[];
+  food: number[];
+  /** Milliseconds until the snakes start moving (0 = moving). */
+  countdown: number;
+  again: number[];
+}
 
 /** Ludo in a room (2–4 players). Seats: 0 Red, 1 Green, 2 Yellow, 3 Blue. */
 export interface LudoState {
@@ -75,6 +101,8 @@ export type ZoneAction =
   | { a: 'start' }
   /** Ludo: roll the dice. */
   | { a: 'roll' }
+  /** Snake: change direction. */
+  | { a: 'turn'; d: Dir }
   /** Take the free seat, or watch when both seats are taken. */
   | { a: 'join'; id: string }
   | { a: 'leave' }
@@ -129,6 +157,7 @@ export interface RoomView {
   /** Tic-tac-toe: the three squares in a row that won. */
   line?: number[];
   ludo?: LudoView;
+  snake?: SnakeView;
   state: RoomStage;
   w?: Seat;
   b?: Seat;
@@ -173,6 +202,7 @@ export interface Room {
   /** Tic-tac-toe board. */
   ttt?: string;
   lu?: LudoState;
+  sn?: SnakeRoom;
   state: RoomStage;
   w?: Person;
   b?: Person;
@@ -237,6 +267,27 @@ export class Zone {
 
   create(name: string, side: unknown, game: unknown = 'chess', players: unknown = 4) {
     if (this.room) return;
+    if (game === 'snake') {
+      const seat = ['0', '1', '2', '3'].includes(String(side)) ? Number(side) : randomInt(4);
+      const size = players === 2 || players === 3 ? players : 4;
+      const seats: (Person | null)[] = [null, null, null, null];
+      seats[seat] = { id: this.owner, name };
+      this.room = {
+        id: randomBytes(8).toString('hex'),
+        name: `${name}'s room`,
+        game: 'snake',
+        state: 'waiting',
+        watch: [],
+        pos: START,
+        keys: [],
+        moves: [],
+        again: [],
+        chat: [],
+        lines: 0,
+        sn: { seats, size, allowed: ludoColors(seat, size), again: [] },
+      };
+      return;
+    }
     if (game === 'ludo') {
       const seat = ['0', '1', '2', '3'].includes(String(side)) ? Number(side) : randomInt(4);
       const size = players === 2 || players === 3 ? players : 4;
@@ -293,6 +344,7 @@ export class Zone {
     }
 
     if (room.game === 'ludo') return this.ludoAct(room, id, name, action);
+    if (room.game === 'snake') return this.snakeAct(room, id, name, action);
 
     // Only players from here on.
     const me: Color | undefined = room.w?.id === id ? 'w' : room.b?.id === id ? 'b' : undefined;
@@ -355,10 +407,14 @@ export class Zone {
         name: r.name,
         game: r.game ?? 'chess',
         state: r.state,
-        players: (r.lu ? r.lu.seats : [r.w, r.b]).filter((p): p is Person => !!p).map((p) => p.name),
+        players: (r.lu ? r.lu.seats : r.sn ? r.sn.seats : [r.w, r.b]).filter((p): p is Person => !!p).map((p) => p.name),
         watching: r.watch.length,
-        open: r.lu ? r.state !== 'playing' && r.lu.seats.filter(Boolean).length < ludoSize(r.lu) : !r.w || !r.b,
-        size: r.lu ? ludoSize(r.lu) : undefined,
+        open: r.lu
+          ? r.state !== 'playing' && r.lu.seats.filter(Boolean).length < ludoSize(r.lu)
+          : r.sn
+            ? r.state !== 'playing' && r.sn.seats.filter(Boolean).length < r.sn.size
+            : !r.w || !r.b,
+        size: r.lu ? ludoSize(r.lu) : r.sn ? r.sn.size : undefined,
       }
     );
   }
@@ -367,7 +423,7 @@ export class Zone {
 
   private people(): Person[] {
     const r = this.room;
-    return r ? [r.w, r.b, ...(r.lu?.seats ?? []), ...r.watch].filter((p): p is Person => !!p) : [];
+    return r ? [r.w, r.b, ...(r.lu?.seats ?? []), ...(r.sn?.seats ?? []), ...r.watch].filter((p): p is Person => !!p) : [];
   }
 
   private person(id: string): Person | undefined {
@@ -376,6 +432,7 @@ export class Zone {
 
   private enter(room: Room, p: Person) {
     if (room.lu) return this.ludoEnter(room, room.lu, p);
+    if (room.sn) return this.snakeEnter(room, room.sn, p);
     if (room.w?.id === p.id || room.b?.id === p.id) return;
     const free: Color | undefined = !room.w ? 'w' : !room.b ? 'b' : undefined;
     const wasWatching = room.watch.some((x) => x.id === p.id);
@@ -450,6 +507,14 @@ export class Zone {
   }
 
   private remove(room: Room, id: string, how: string) {
+    if (room.sn && id !== this.owner) {
+      const name = this.person(id)?.name ?? '';
+      const s = room.sn.seats.findIndex((x) => x?.id === id);
+      if (s >= 0) this.snakeOut(room, room.sn, s);
+      room.watch = room.watch.filter((x) => x.id !== id);
+      this.addLine(room, `${name} ${how}.`);
+      return;
+    }
     if (room.lu && id !== this.owner) {
       const name = this.person(id)?.name ?? '';
       const s = room.lu.seats.findIndex((x) => x?.id === id);
@@ -480,6 +545,118 @@ export class Zone {
     }
     room.watch = room.watch.filter((p) => p.id !== id);
     this.addLine(room, `${name} ${how}.`);
+  }
+
+  // ───────────────────────────── Snake ─────────────────────────────
+
+  /** Snake: how often everyone moves, and the countdown before the start. */
+  snakeTickMs = 140;
+  snakeCountdownMs = 3000;
+  snakeRand: () => number = Math.random;
+
+  /**
+   * Move the snakes one step if a Snake game is going on and it is time.
+   * Returns 'moved', 'ended' (the game is over now), or false (nothing to do).
+   */
+  snakeTick(now = Date.now()): 'moved' | 'ended' | false {
+    const room = this.room;
+    const sn = room?.sn;
+    if (!room || !sn || room.state !== 'playing' || !sn.board) return false;
+    if (now < (sn.startAt ?? 0)) return false;
+    const { crashed } = snakeStep(sn.board, this.snakeRand);
+    for (const i of crashed) this.addLine(room, `${sn.seats[i]?.name ?? LUDO_NAMES[i]} crashed.`);
+    if (this.snakeCheckEnd(room, sn)) return 'ended';
+    return 'moved';
+  }
+
+  /** Over when at most one snake is still moving. */
+  private snakeCheckEnd(room: Room, sn: SnakeRoom): boolean {
+    const b = sn.board!;
+    const alive = snakesAlive(b);
+    if (alive.length > 1) return false;
+    const name = (i: number) => `${sn.seats[i]?.name ?? 'Someone'} (${LUDO_NAMES[i]})`;
+    let text: string;
+    if (alive.length === 1) text = `${name(alive[0])} won: last snake left.`;
+    else {
+      // Everyone crashed at the same moment: the one who ate most wins.
+      const scores = b.snakes.map((x, i) => (x && sn.seats[i] ? x.score : -1));
+      const best = Math.max(...scores);
+      const top = scores.map((x, i) => (x === best ? i : -1)).filter((i) => i >= 0);
+      text = top.length === 1 && best > 0
+        ? `${name(top[0])} won: everyone crashed at once, and they ate the most (${best}).`
+        : 'Draw: everyone crashed at once.';
+    }
+    room.state = 'over';
+    room.result = { text };
+    sn.again = [];
+    this.addLine(room, text);
+    return true;
+  }
+
+  private snakeEnter(room: Room, sn: SnakeRoom, p: Person) {
+    if (sn.seats.some((x) => x?.id === p.id)) return;
+    const free = sn.allowed.find((i) => !sn.seats[i]) ?? -1;
+    if (room.state === 'playing' || free < 0) {
+      if (room.watch.some((x) => x.id === p.id)) return;
+      room.watch.push(p);
+      this.addLine(room, `${p.name} is watching.`);
+      return;
+    }
+    room.watch = room.watch.filter((x) => x.id !== p.id);
+    sn.seats[free] = p;
+    sn.again = [];
+    this.addLine(room, `${p.name} joined as ${LUDO_NAMES[free]}.`);
+    if (room.state === 'waiting' && sn.seats.filter(Boolean).length >= sn.size) this.snakeStartGame(room, sn);
+  }
+
+  private snakeStartGame(room: Room, sn: SnakeRoom) {
+    room.state = 'playing';
+    room.result = undefined;
+    room.moves = [];
+    sn.board = snakeStart(sn.seats.map(Boolean), this.snakeRand);
+    sn.startAt = Date.now() + this.snakeCountdownMs;
+    sn.again = [];
+    this.addLine(room, 'New game. Get ready… Use the arrow keys (or W A S D). No walls: go off one side, come back on the other.');
+  }
+
+  private snakeAct(room: Room, id: string, name: string, action: ZoneAction) {
+    const sn = room.sn!;
+    const seat = sn.seats.findIndex((x) => x?.id === id);
+    if (seat < 0) return;
+    const players = sn.seats.filter(Boolean).length;
+    switch (action.a) {
+      case 'turn': {
+        const me = sn.board?.snakes[seat];
+        if (room.state === 'playing' && me && isDir(action.d)) snakeTurn(me, action.d);
+        break;
+      }
+      case 'again':
+        if (room.state !== 'over' || players < 2 || sn.again.includes(seat)) return;
+        sn.again.push(seat);
+        if (sn.seats.every((x, i) => !x || sn.again.includes(i))) this.snakeStartGame(room, sn);
+        break;
+      case 'resign': {
+        const me = sn.board?.snakes[seat];
+        if (room.state === 'playing' && me?.alive) {
+          me.alive = false;
+          me.body = [];
+          this.addLine(room, `${name} gave up.`);
+          this.snakeCheckEnd(room, sn);
+        }
+        break;
+      }
+    }
+  }
+
+  /** A player left the room during or before a game. */
+  private snakeOut(room: Room, sn: SnakeRoom, seat: number) {
+    sn.seats[seat] = null;
+    sn.again = sn.again.filter((x) => x !== seat);
+    if (room.state !== 'playing' || !sn.board) return;
+    sn.board.snakes[seat] = null;
+    if (snakesAlive(sn.board).length <= 1) {
+      this.snakeCheckEnd(room, sn);
+    }
   }
 
   // ───────────────────────────── Ludo ─────────────────────────────
@@ -644,6 +821,36 @@ export class Zone {
     const r = this.room;
     if (!r) return undefined;
     const seat = (p?: Person): Seat | undefined => p && { id: p.id, name: p.name, online: p.offAt === undefined };
+    if (r.sn) {
+      const sn = r.sn;
+      const b = sn.board;
+      return {
+        id: r.id,
+        name: r.name,
+        game: 'snake',
+        state: r.state,
+        watchers: r.watch.map((p) => p.name),
+        board: '',
+        turn: 'w',
+        check: false,
+        moves: [],
+        legal: [],
+        again: [],
+        result: r.result,
+        chat: r.chat,
+        snake: {
+          seats: sn.seats.map((p) => (p ? seat(p)! : null)),
+          size: sn.size,
+          allowed: sn.allowed,
+          w: SNAKE_W,
+          h: SNAKE_H,
+          snakes: b ? b.snakes.map((x) => (x ? { body: x.body, alive: x.alive, score: x.score, dir: x.dir } : null)) : [null, null, null, null],
+          food: b ? b.food : [],
+          countdown: r.state === 'playing' ? Math.max(0, (sn.startAt ?? 0) - Date.now()) : 0,
+          again: sn.again,
+        },
+      };
+    }
     if (r.lu) {
       const lu = r.lu;
       return {
@@ -741,7 +948,7 @@ export function cleanView(x: unknown): RoomView | undefined {
   const r = x as RoomView;
   if (!r || !isRoomId(r.id) || !isStage(r.state)) return undefined;
   const game: GameId = isGame(r.game) ? r.game : 'chess';
-  const boardOk = game === 'ludo' ? /^$/ : game === 'ttt' ? /^[XO.]{9}$/ : /^[KQRBNPkqrbnp.]{64}$/;
+  const boardOk = game === 'ludo' || game === 'snake' ? /^$/ : game === 'ttt' ? /^[XO.]{9}$/ : /^[KQRBNPkqrbnp.]{64}$/;
   if (typeof r.board !== 'string' || !boardOk.test(r.board)) return undefined;
   if (![r.watchers, r.moves, r.legal, r.again, r.chat].every(Array.isArray)) return undefined;
   const size = game === 'ttt' ? 9 : 64;
@@ -755,6 +962,7 @@ export function cleanView(x: unknown): RoomView | undefined {
     game,
     line: Array.isArray(r.line) && r.line.length === 3 && r.line.every(isSquare) ? r.line : undefined,
     ludo: game === 'ludo' ? cleanLudo(r.ludo) : undefined,
+    snake: game === 'snake' ? cleanSnake(r.snake) : undefined,
     state: r.state,
     w: seat(r.w),
     b: seat(r.b),
@@ -798,6 +1006,29 @@ const ORDINAL = ['1st', '2nd', '3rd', '4th'];
 /** Rooms saved before the player count existed are for 4. */
 const ludoSize = (lu: LudoState) => lu.size ?? 4;
 const ludoAllowed = (lu: LudoState) => lu.allowed ?? [0, 1, 2, 3];
+
+function cleanSnake(x: unknown): SnakeView | undefined {
+  const v = x as SnakeView;
+  if (!v || !Array.isArray(v.seats) || v.seats.length !== 4 || !Array.isArray(v.snakes) || v.snakes.length !== 4) return undefined;
+  const max = SNAKE_W * SNAKE_H;
+  const cellOk = (c: unknown) => Number.isInteger(c) && (c as number) >= 0 && (c as number) < max;
+  const int = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi;
+  return {
+    seats: v.seats.map((s) => (s && typeof s.id === 'string' ? { id: s.id, name: short(s.name), online: s.online === true } : null)),
+    size: v.size === 2 || v.size === 3 ? v.size : 4,
+    allowed: Array.isArray(v.allowed) ? v.allowed.filter((i) => int(i, 0, 3)) : [0, 1, 2, 3],
+    w: SNAKE_W,
+    h: SNAKE_H,
+    snakes: v.snakes.map((s) =>
+      s && Array.isArray(s.body)
+        ? { body: s.body.filter(cellOk).slice(0, max), alive: s.alive === true, score: int(s.score, 0, max) ? s.score : 0, dir: isDir(s.dir) ? s.dir : 'r' }
+        : null
+    ),
+    food: Array.isArray(v.food) ? v.food.filter(cellOk).slice(0, 20) : [],
+    countdown: int(v.countdown, 0, 60_000) ? v.countdown : 0,
+    again: Array.isArray(v.again) ? v.again.filter((i) => int(i, 0, 3)) : [],
+  };
+}
 
 function cleanLudo(x: unknown): LudoView | undefined {
   const l = x as LudoView;

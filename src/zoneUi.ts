@@ -105,6 +105,12 @@ export const ZONE_CSS = /* css */ `
   #zLPlayers span.pl { display: inline-flex; align-items: center; gap: 5px; }
   #zLPlayers .dot { width: 10px; height: 10px; border-radius: 50%; }
   #zLPlayers .now { font-weight: 700; text-decoration: underline; }
+  #zSBoard { flex: none; align-self: center; display: block; width: min(100%, max(220px, calc(100vh - 320px))); aspect-ratio: 1;
+              border: 1px solid var(--line); border-radius: 4px; margin: 4px 0; background: color-mix(in srgb, var(--ink) 6%, var(--paper)); }
+  #zSPad { flex: none; display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(2, 26px); gap: 3px;
+           justify-content: center; padding: 2px 0 4px; }
+  #zSPad button { padding: 0; font-size: 13px; }
+  #zSCount { font-size: 18px; font-weight: 700; margin-left: 6px; }
   #zLTimer { margin-left: 6px; opacity: .75; font-variant-numeric: tabular-nums; }
   #zLTimer.low { opacity: 1; font-weight: 700; }
   .zplace { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line); }
@@ -157,6 +163,11 @@ export const ZONE_HTML = /* html */ `
       <div id="zTBoard" class="hidden"></div>
       <div id="zLPlayers" class="hidden"></div>
       <div id="zLBoard" class="hidden"></div>
+      <canvas id="zSBoard" class="hidden" width="480" height="480" aria-label="Snake board"></canvas>
+      <div id="zSPad" class="hidden">
+        <span></span><button class="secondary" data-d="u" title="Up (↑ or W)">▲</button><span></span>
+        <button class="secondary" data-d="l" title="Left (← or A)">◀</button><button class="secondary" data-d="d" title="Down (↓ or S)">▼</button><button class="secondary" data-d="r" title="Right (→ or D)">▶</button>
+      </div>
       <div id="zPromo" class="hidden"></div>
       <div id="zBottom" class="zseat"></div>
       <div id="zMoves"></div>
@@ -190,6 +201,8 @@ export const ZONE_JS = String.raw`
       sides: [['random', 'X or O'], ['w', 'X (goes first)'], ['b', 'O']] },
     { id: 'ludo', name: 'Ludo', icon: '\u2684', about: '2 to 4 players · roll the dice and race home',
       sides: [['random', 'Any color'], ['0', 'Red'], ['1', 'Green'], ['2', 'Yellow'], ['3', 'Blue']] },
+    { id: 'snake', name: 'Snake', icon: '\u{1F40D}', about: '2 to 4 players · all at once · last snake wins',
+      sides: [['random', 'Any color'], ['0', 'Red'], ['1', 'Green'], ['2', 'Yellow'], ['3', 'Blue']] },
   ];
   /** The color / mark choices of the picked game. */
   function zSides() {
@@ -199,7 +212,7 @@ export const ZONE_JS = String.raw`
     for (const [v, label] of g.sides) { const o = el('option', '', label); o.value = v; sel.appendChild(o); }
     if ([...sel.options].some((o) => o.value === was)) sel.value = was;
     sel.title = g.id === 'ttt' ? 'Your mark' : 'Your pieces';
-    $('zPlayers').classList.toggle('hidden', g.id !== 'ludo');
+    $('zPlayers').classList.toggle('hidden', g.id !== 'ludo' && g.id !== 'snake');
   }
   let zGameFilter = 'chess'; // rooms list shows this game
   /** The board shows only after "Open", "Join", "Watch" or "Create room"; the Zone always opens on the lobby. */
@@ -221,12 +234,12 @@ export const ZONE_JS = String.raw`
     zTCells.push(b); $('zTBoard').appendChild(b);
   }
   const zAct = (act) => vscode.postMessage({ type: 'zoneAct', act });
-  const zColor = (r) => r.ludo ? (zLudoSeat(r) >= 0 ? 'p' : null)
+  const zColor = (r) => (r.ludo || r.snake) ? (zLudoSeat(r) >= 0 ? 'p' : null)
     : (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
   /** Am I playing a game that is going on right now? */
   const zPlaying = (r) => !!r && r.state === 'playing' && !!zColor(r);
   /** My seat in a Ludo room (0 Red … 3 Blue), or -1. */
-  const zLudoSeat = (r) => r.ludo ? r.ludo.seats.findIndex((x) => x && x.id === state.me.id) : -1;
+  const zLudoSeat = (r) => { const g = r.ludo || r.snake; return g ? g.seats.findIndex((x) => x && x.id === state.me.id) : -1; };
   const zSquareName = (i) => 'abcdefgh'[i % 8] + (8 - (i >> 3));
 
   // The 64 squares are made once, so dragging a piece is never interrupted.
@@ -310,13 +323,16 @@ export const ZONE_JS = String.raw`
       (r.watchers.length ? (me ? '' : ' · ') + 'Watching: ' + r.watchers.join(', ') : '');
     $('zLeave').textContent = zAsk === 'leave' ? 'Sure? Leave' : 'Leave';
 
-    const ludo = !!r.ludo;
+    const ludo = !!r.ludo, snake = !!r.snake;
     $('zLBoard').classList.toggle('hidden', !ludo);
-    $('zLPlayers').classList.toggle('hidden', !ludo);
-    $('zTop').classList.toggle('hidden', ludo);
-    $('zBottom').classList.toggle('hidden', ludo);
-    $('zMoves').classList.toggle('hidden', ludo);
-    if (ludo) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderLudo(r); }
+    $('zSBoard').classList.toggle('hidden', !snake);
+    $('zSPad').classList.toggle('hidden', !snake);
+    $('zLPlayers').classList.toggle('hidden', !ludo && !snake);
+    $('zTop').classList.toggle('hidden', ludo || snake);
+    $('zBottom').classList.toggle('hidden', ludo || snake);
+    $('zMoves').classList.toggle('hidden', ludo || snake);
+    if (snake) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderSnake(r); }
+    else if (ludo) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderLudo(r); }
     else {
     zSeat($('zTop'), r, me === 'b' ? 'w' : 'b');
     zSeat($('zBottom'), r, me === 'b' ? 'b' : 'w');
@@ -424,6 +440,123 @@ export const ZONE_JS = String.raw`
       if (zStick) box.scrollTop = box.scrollHeight;
     } else if (!last) $('zLines').textContent = '';
     $('zSend').disabled = !z.online;
+  }
+
+  // ── Snake ──
+  const SNAKE_COLORS = ['#d0453f', '#3f9e5c', '#d6a91c', '#3f74c4'];
+  let sCount = null; // { left, at } for the countdown
+  function sTick() {
+    const c = document.getElementById('zSCount');
+    if (!c || !sCount) return;
+    const left = sCount.left - (Date.now() - sCount.at);
+    c.textContent = left > 0 ? String(Math.ceil(left / 1000)) : 'Go!';
+  }
+  setInterval(sTick, 200);
+  /** Which way I want to go (sent to the room owner's computer). */
+  function sTurn(d) {
+    const r = state && state.zone && state.zone.room;
+    if (!r || !r.snake || r.state !== 'playing' || zLudoSeat(r) < 0) return;
+    zAct({ a: 'turn', d });
+  }
+  for (const b of document.querySelectorAll('#zSPad button')) b.onclick = () => sTurn(b.dataset.d);
+  const S_KEYS = { ArrowUp: 'u', ArrowDown: 'd', ArrowLeft: 'l', ArrowRight: 'r', w: 'u', s: 'd', a: 'l', d: 'r', W: 'u', S: 'd', A: 'l', D: 'r' };
+  document.addEventListener('keydown', (e) => {
+    const r = state && state.zone && state.zone.room;
+    if (screen !== 'zone' || !zShowRoom || !r || !r.snake || r.state !== 'playing') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    const d = S_KEYS[e.key];
+    if (!d) return;
+    e.preventDefault();
+    sTurn(d);
+  });
+
+  function renderSnake(r) {
+    const z = state.zone, S = r.snake, mine = zLudoSeat(r);
+    // Players and their lengths
+    const pl = $('zLPlayers'); pl.textContent = '';
+    S.seats.forEach((p, i) => {
+      if (!p) return;
+      const sn = S.snakes[i];
+      const span = el('span', 'pl');
+      const dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px';
+      const out = r.state === 'playing' && sn && !sn.alive;
+      span.append(dot, (p.id === state.me.id ? 'You' : p.name) + (sn ? ' · ' + sn.score : '') + (out ? ' (out)' : '') + (p.online ? '' : ' (reconnecting…)'));
+      pl.appendChild(span);
+    });
+    // Board
+    const cv = $('zSBoard'), ctx = cv.getContext('2d');
+    const px = Math.max(240, Math.round(cv.clientWidth * (window.devicePixelRatio || 1))) || 480;
+    if (cv.width !== px) { cv.width = px; cv.height = px; }
+    const cs = px / S.w;
+    ctx.clearRect(0, 0, px, px);
+    const ink = getComputedStyle($('zone')).getPropertyValue('--ink') || '#888';
+    ctx.globalAlpha = 0.06; ctx.fillStyle = ink;
+    for (let y = 0; y < S.h; y++) for (let x = (y % 2); x < S.w; x += 2) ctx.fillRect(x * cs, y * cs, cs, cs);
+    ctx.globalAlpha = 1;
+    // Food
+    for (const f of S.food) {
+      const x = (f % S.w) * cs, y = Math.floor(f / S.w) * cs;
+      ctx.fillStyle = '#e05a4f';
+      ctx.beginPath(); ctx.arc(x + cs / 2, y + cs / 2 + cs * 0.05, cs * 0.36, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#4caf50'; ctx.fillRect(x + cs * 0.48, y + cs * 0.08, cs * 0.12, cs * 0.22);
+    }
+    // Snakes
+    S.snakes.forEach((sn, i) => {
+      if (!sn || !sn.alive) return;
+      sn.body.forEach((c, k) => {
+        const x = (c % S.w) * cs, y = Math.floor(c / S.w) * cs, pad = k === 0 ? 0.5 : 1.5;
+        ctx.fillStyle = SNAKE_COLORS[i];
+        ctx.globalAlpha = k === 0 ? 1 : Math.max(0.55, 1 - k * 0.02);
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x + pad, y + pad, cs - pad * 2, cs - pad * 2, cs * 0.3); else ctx.rect(x + pad, y + pad, cs - pad * 2, cs - pad * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      // Eyes on the head, looking where it goes
+      const h = sn.body[0];
+      if (h === undefined) return;
+      const hx = (h % S.w) * cs + cs / 2, hy = Math.floor(h / S.w) * cs + cs / 2;
+      const off = { u: [0, -1], d: [0, 1], l: [-1, 0], r: [1, 0] }[sn.dir] || [1, 0];
+      const side = [off[1], off[0]];
+      ctx.fillStyle = '#fff';
+      for (const sgn of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(hx + off[0] * cs * 0.18 + side[0] * sgn * cs * 0.2, hy + off[1] * cs * 0.18 + side[1] * sgn * cs * 0.2, cs * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (i === mine) { ctx.strokeStyle = ink; ctx.lineWidth = Math.max(1, cs * 0.08); ctx.strokeRect((h % S.w) * cs + 1, Math.floor(h / S.w) * cs + 1, cs - 2, cs - 2); }
+    });
+
+    // What is going on
+    const players = S.seats.filter(Boolean).length;
+    const box = $('zInfo'); box.textContent = '';
+    sCount = null;
+    if (r.state === 'waiting') box.append('Waiting for players: ' + players + ' of ' + S.size + ' are in. The game starts by itself when all ' + S.size + ' have joined.');
+    else if (r.state === 'over') box.append(r.result ? r.result.text : 'Game over.');
+    else if (S.countdown > 0) {
+      box.append('Get ready… ');
+      box.appendChild(el('span', '', '')).id = 'zSCount';
+      sCount = { left: S.countdown, at: Date.now() };
+      sTick();
+    } else if (mine >= 0 && S.snakes[mine] && !S.snakes[mine].alive) box.append('You crashed. Watch the others finish.');
+    else if (mine >= 0) box.append('Arrow keys or W A S D to steer. No walls: go off one side, come back on the other.');
+    else box.append('You are watching.');
+
+    // Buttons
+    const acts = $('zActs'); acts.textContent = '';
+    const add = (label, fn, main, off) => {
+      const b = el('button', 'secondary' + (main ? ' main' : ''), label);
+      b.onclick = fn; b.disabled = !!off || !z.online; acts.appendChild(b);
+    };
+    const alive = mine >= 0 && S.snakes[mine] && S.snakes[mine].alive;
+    $('zSPad').style.visibility = r.state === 'playing' && alive ? 'visible' : 'hidden';
+    if (r.state === 'playing' && alive) add(zAsk === 'resign' ? 'Sure? Give up' : 'Give up', () => zSure('resign', { a: 'resign' }));
+    if (r.state === 'over' && mine >= 0) {
+      const ready = S.again.includes(mine);
+      add(ready ? 'Waiting for the others…' : 'Play again', () => zAct({ a: 'again' }), true, ready || players < 2);
+    }
+    if (mine < 0 && r.state !== 'playing' && players < S.size) add('Take a free place', () => zAct({ a: 'join', id: r.id }), true);
   }
 
   // ── Ludo ──
@@ -591,6 +724,7 @@ export const ZONE_JS = String.raw`
     let what = me ? 'You are playing' : 'You are watching';
     if (r.state === 'waiting') what = 'Waiting for someone to join';
     else if (r.state === 'over') what = r.result ? r.result.text : 'Game over';
+    else if (r.snake && r.state === 'playing') what = r.snake.countdown > 0 ? 'Starting…' : 'Playing · ' + r.snake.snakes.filter((x) => x && x.alive).length + ' snakes left';
     else if (r.ludo && r.state === 'playing' && (r.ludo.places || []).includes(zLudoSeat(r))) what = 'You finished ' + ['1st', '2nd', '3rd', '4th'][r.ludo.places.indexOf(zLudoSeat(r))] + ' · others still playing';
     else if (r.ludo && r.state === 'playing' && r.ludo.turn === zLudoSeat(r)) what = 'Your turn';
     else if (me && !r.ludo && r.turn === me) what = 'Your turn' + (r.check ? ' · check' : '');
@@ -658,7 +792,7 @@ export const ZONE_JS = String.raw`
   $('zSend').onclick = zSend;
   $('zText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); zSend(); } });
   $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value, game: $('zGame').value,
-    players: $('zGame').value === 'ludo' ? Number($('zPlayers').value) : undefined }); };
+    players: $('zGame').value === 'ludo' || $('zGame').value === 'snake' ? Number($('zPlayers').value) : undefined }); };
   $('zGame').onchange = () => { zGameFilter = $('zGame').value; zSides(); renderZone(); };
   $('zoneBtn').onclick = () => { zShowRoom = false; vscode.postMessage({ type: 'zone', open: true }); };
   $('zBack').onclick = () => {

@@ -514,6 +514,8 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         for (const c of Object.values(this.store.chats)) for (const m of c.msgs) if (m.file) this.wantImage(m.file);
         this.timers.push(setInterval(() => this.tick(), timing.retryEveryMs));
         this.timers.push(setInterval(() => { if (this.zone.ludoTimeouts()) this.zoneChanged(); }, 1000));
+        // Snake: the room owner's computer moves everyone a few times a second.
+        this.timers.push(setInterval(() => this.snakeLoop(), this.zone.snakeTickMs));
         this.tick();
         this.saveNow();
         resolve(undefined);
@@ -1630,7 +1632,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     }
     if (this.zone.info()) {
       this.zone.act(this.store.me.id, this.store.me.name, act);
-      this.zoneChanged();
+      if (act.a !== 'turn') this.zoneChanged();
       return;
     }
     if (this.joined) {
@@ -1658,6 +1660,34 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   }
 
   /** My room changed: tell everyone about it, and the people inside everything. */
+  private snakeLoop() {
+    const r = this.zone.snakeTick();
+    if (r === 'ended') this.zoneChanged();
+    else if (r === 'moved') this.zoneFast();
+  }
+
+  /** Room info last sent to everyone (to send it again only when it changes). */
+  private lastRoomInfo = '';
+
+  /**
+   * A quick room update (Snake steps): the full room to the people inside,
+   * the short room line to everyone only if it changed, and no saving to disk.
+   */
+  private zoneFast() {
+    const room = this.zone.view() ?? null;
+    for (const id of this.zone.members()) {
+      const conn = this.conns.get(id);
+      if (conn) write(conn.socket, { t: 'zview', room });
+    }
+    const info = this.zone.info() ?? null;
+    const key = JSON.stringify(info);
+    if (key !== this.lastRoomInfo) {
+      this.lastRoomInfo = key;
+      for (const conn of this.conns.values()) write(conn.socket, { t: 'zroom', room: info });
+    }
+    this.emit('changed');
+  }
+
   private zoneChanged() {
     this.store.room = this.zone.save();
     const room = this.zone.view() ?? null;
@@ -1668,6 +1698,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     }
     this.roomGuests = inside;
     const info = this.zone.info() ?? null;
+    this.lastRoomInfo = JSON.stringify(info);
     for (const conn of this.conns.values()) write(conn.socket, { t: 'zroom', room: info });
     this.changed();
   }
@@ -1721,7 +1752,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         return;
       }
       this.zone.act(peer, this.nameOf(peer), act);
-      this.zoneChanged();
+      if (act.a !== 'turn') this.zoneChanged();
       return;
     }
     if (msg.t === 'zroom') {
