@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -10,6 +10,9 @@
   },
   "categories": [
     "Other"
+  ],
+  "extensionKind": [
+    "ui"
   ],
   "main": "./out/extension.js",
   "activationEvents": [
@@ -77,6 +80,11 @@
       {
         "command": "lanChess.rename",
         "title": "Change My Name",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.checkUpdates",
+        "title": "Check for Updates (from colleagues)",
         "category": "LAN Chess"
       }
     ],
@@ -147,7 +155,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
-    "package": "npm run compile && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && npx -y @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/vscode-chess-0.4.0.vsix"
+    "package": "npm run compile && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && npx -y @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/ && node scripts/sign.js"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

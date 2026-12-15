@@ -9,3 +9,5 @@ dist/**
 tsconfig.json
 .gitignore
 package-lock.json
+scripts/**
+**/*.sig

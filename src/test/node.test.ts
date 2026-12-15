@@ -289,6 +289,50 @@ test('images: fetched by themselves so they show; sender has a viewable copy', a
   assert.ok(fs.readFileSync(b.n.imagePath(f)!).equals(bytes));
 });
 
+test('update from a colleague: offered, fetched, and only signed builds pass the check', async () => {
+  const { generateKeyPairSync, sign, createHash } = await import('crypto');
+  const { verifyUpdate, compareVersions } = await import('../update');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pub = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+
+  // Asha has 0.9.0 and shares a signed 0.9.0 build; Bob has 0.4.0.
+  const aDir = path.join(tmp, 'upd-a');
+  const a = new ChatNode({ dataDir: aDir, name: 'Asha', port: 0, discoveryPort: false, version: '0.9.0' });
+  const b = new ChatNode({ dataDir: path.join(tmp, 'upd-b'), name: 'Bob', port: 0, discoveryPort: false, version: '0.4.0' });
+  assert.equal(await a.start(), undefined);
+  assert.equal(await b.start(), undefined);
+  nodes.push(a, b);
+  const vsix = randomBytes(700 * 1024);
+  fs.mkdirSync(aDir, { recursive: true });
+  const file = path.join(aDir, 'update.vsix');
+  fs.writeFileSync(file, vsix);
+  const hash = createHash('sha256').update(vsix).digest('hex');
+  const sig = sign(null, Buffer.from(`0.9.0\n${hash}`), privateKey).toString('base64');
+  a.setShare({ file, version: '0.9.0', sig });
+
+  await b.addByAddress('127.0.0.1', a.port);
+  await until(() => b.updateOffers().length === 1, 'offer');
+  assert.deepEqual(b.updateOffers()[0], { id: a.me.id, name: 'Asha', version: '0.9.0' });
+  assert.equal(a.updateOffers().length, 0); // nothing newer for Asha
+
+  const dest = path.join(tmp, 'got.vsix');
+  const info = await b.fetchUpdate(a.me.id, dest);
+  const got = fs.readFileSync(dest);
+  assert.ok(got.equals(vsix));
+  assert.equal(info.version, '0.9.0');
+  assert.equal(verifyUpdate(got, info, pub), true);
+
+  // Changed file, wrong version, or another key: refused.
+  const bad = Buffer.from(got); bad[10] ^= 1;
+  assert.equal(verifyUpdate(bad, info, pub), false);
+  assert.equal(verifyUpdate(got, { ...info, version: '9.9.9' }, pub), false);
+  const other = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  assert.equal(verifyUpdate(got, info, other), false);
+
+  assert.ok(compareVersions('0.10.0', '0.9.9') > 0);
+  assert.equal(compareVersions('1.2.3', '1.2.3'), 0);
+});
+
 test('add by IP gives clear errors', async () => {
   const a = await makeNode('Asha');
   await assert.rejects(a.n.addByAddress('hello'), /not an IP address/);

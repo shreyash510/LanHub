@@ -6,6 +6,7 @@ import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddress
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
+import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
 const NAME_KEY = 'lanChess.name';
 
@@ -23,11 +24,14 @@ export async function activate(context: vscode.ExtensionContext) {
   const getName = () => state.get<string>(NAME_KEY) || cleanName(os.userInfo().username);
   const port = config().get<number>('port', DEFAULT_PORT);
 
+  const dataDir = context.globalStorageUri.fsPath;
+  const myVersion = String(context.extension.packageJSON.version ?? '0.0.0');
   const chat = new ChatNode({
-    dataDir: context.globalStorageUri.fsPath,
+    dataDir,
     name: getName(),
     port,
     discoveryPort: port + 1,
+    version: myVersion,
   });
   node = chat;
 
@@ -358,12 +362,14 @@ export async function activate(context: vscode.ExtensionContext) {
         { id: 'name', label: '$(account) Change my name', description: getName() },
         { id: 'notify', label: '$(bell) Notifications', description: modeLabel[mode] ?? mode },
         { id: 'ip', label: '$(plug) Add a person by IP address' },
+        { id: 'update', label: '$(sync) Check for updates', description: `you have ${myVersion}` },
         { id: 'all', label: '$(gear) All LAN Chess settings', description: 'port and more' },
       ],
       { title: 'LAN Chess: Profile & Settings' }
     );
     if (pick?.id === 'name') await changeName();
     else if (pick?.id === 'ip') await addByIp();
+    else if (pick?.id === 'update') await checkUpdates(true);
     else if (pick?.id === 'notify') {
       const choice = await vscode.window.showQuickPick(
         Object.entries(modeLabel).map(([id, label]) => ({ id, label, description: id === mode ? 'now' : '' })),
@@ -417,7 +423,72 @@ export async function activate(context: vscode.ExtensionContext) {
     onSeen: update,
   });
 
+  // ── Update from a colleague ──
+  /** Versions we already asked about (or are installing) in this VS Code session. */
+  const askedUpdate = new Set<string>();
+  let updating = false;
+
+  const installFrom = async (peer: { id: string; name: string; version: string }) => {
+    if (updating) return;
+    updating = true;
+    const tmp = path.join(dataDir, `update-download-${Date.now()}.vsix`);
+    try {
+      await fs.promises.mkdir(dataDir, { recursive: true });
+      let meta: { version: string; sig: string } | undefined;
+      await withFileProgress(`Getting LAN Chess ${peer.version} from ${peer.name}`, async (report) => {
+        meta = await chat.fetchUpdate(peer.id, tmp, report);
+      });
+      const data = await fs.promises.readFile(tmp);
+      // Only a build signed by the LAN Chess developer, and newer than ours.
+      if (!meta || !verifyUpdate(data, meta) || compareVersions(meta.version, myVersion) <= 0) {
+        void vscode.window.showErrorMessage(
+          `The update from ${peer.name} is not signed by the LAN Chess developer, so it was not installed.`
+        );
+        return;
+      }
+      // Keep it, so this computer can give it to others too.
+      saveSharedUpdate(dataDir, data, meta);
+      await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(tmp));
+      const pick = await vscode.window.showInformationMessage(
+        `LAN Chess ${meta.version} is installed. Reload VS Code to use it.`,
+        'Reload now'
+      );
+      if (pick === 'Reload now') void vscode.commands.executeCommand('workbench.action.reloadWindow');
+    } catch (e) {
+      void vscode.window.showErrorMessage(`LAN Chess was not updated. ${(e as Error).message}`);
+    } finally {
+      updating = false;
+      await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
+    }
+  };
+
+  const checkUpdates = async (askAlways: boolean) => {
+    const offer = chat.updateOffers()[0];
+    if (!offer) {
+      if (askAlways) void vscode.window.showInformationMessage(`You have the newest LAN Chess (${myVersion}).`);
+      return;
+    }
+    if (!askAlways && askedUpdate.has(offer.version)) return;
+    askedUpdate.add(offer.version);
+    const pick = await vscode.window.showInformationMessage(
+      `${offer.name} has a newer LAN Chess (${offer.version}, you have ${myVersion}). Update now?`,
+      'Update',
+      'Later'
+    );
+    if (pick === 'Update') await installFrom(offer);
+  };
+  let updateCheckTimer: NodeJS.Timeout | undefined;
+  const checkUpdatesSoon = () => {
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = setTimeout(() => void checkUpdates(false), 1500);
+  };
+
+  // Share the update this computer has (a signed copy), if it is not older than ours.
+  const shared = loadSharedUpdate(dataDir);
+  if (shared && compareVersions(shared.version, myVersion) >= 0) chat.setShare(shared);
+
   chat.on('changed', update);
+  chat.on('changed', checkUpdatesSoon);
   chat.on('reaction', (key, m, from, emoji) => {
     update();
     // Tell me when someone reacts to my message (like WhatsApp).
@@ -447,6 +518,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('lanChess.addByIp', () => addByIp()),
     vscode.commands.registerCommand('lanChess.rename', () => changeName()),
     vscode.commands.registerCommand('lanChess.settings', () => settings()),
+    vscode.commands.registerCommand('lanChess.checkUpdates', () => checkUpdates(true)),
     { dispose: () => chat.stop() }
   );
 
