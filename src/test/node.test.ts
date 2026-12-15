@@ -174,6 +174,56 @@ test('files: share in a chat, the other person saves the same bytes', async () =
   await assert.rejects(b.n.downloadFile(f, path.join(tmp, 'x.pdf')), /offline/);
 });
 
+test('reactions: add, change, remove; works in groups', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  const c = await makeNode('Chetan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', c.n.port);
+  const reacted: string[] = [];
+  a.n.on('reaction', (_k, _m, from, emoji) => reacted.push(`${from === b.n.me.id ? 'Bob' : 'Chetan'}:${emoji}`));
+
+  // One-to-one
+  const m = a.n.sendText(`d:${b.n.me.id}`, 'lunch?')!;
+  await until(() => texts(b.got).includes('lunch?'), 'b got');
+  b.n.react(`d:${a.n.me.id}`, m.mid, '👍');
+  await until(() => a.n.messages(`d:${b.n.me.id}`)[0].reactions?.[b.n.me.id] === '👍', 'a sees 👍');
+  b.n.react(`d:${a.n.me.id}`, m.mid, '❤️'); // change
+  await until(() => a.n.messages(`d:${b.n.me.id}`)[0].reactions?.[b.n.me.id] === '❤️', 'a sees ❤️');
+  b.n.react(`d:${a.n.me.id}`, m.mid, '❤️'); // same again = remove
+  await until(() => !a.n.messages(`d:${b.n.me.id}`)[0].reactions?.[b.n.me.id], 'removed');
+  assert.deepEqual(reacted, ['Bob:👍', 'Bob:❤️', 'Bob:']);
+
+  // Group: everyone sees everyone's reaction
+  const key = a.n.createGroup('Team', [b.n.me.id, c.n.me.id]);
+  await until(() => c.n.chats().some((x) => x.key === key), 'c in group');
+  const gm = a.n.sendText(key, 'meeting at 3')!;
+  await until(() => texts(b.got, key).includes('meeting at 3') && texts(c.got, key).includes('meeting at 3'), 'group msg');
+  b.n.react(key, gm.mid, '😂');
+  c.n.react(key, gm.mid, '🙏');
+  await until(() => {
+    const r = c.n.messages(key).find((x) => x.mid === gm.mid)?.reactions ?? {};
+    return r[b.n.me.id] === '😂' && r[c.n.me.id] === '🙏';
+  }, 'c sees both');
+  await until(() => Object.keys(a.n.messages(key).find((x) => x.mid === gm.mid)?.reactions ?? {}).length === 2, 'a sees both');
+});
+
+test('images: fetched by themselves so they show; sender has a viewable copy', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const src = path.join(tmp, 'screenshot.png');
+  const bytes = randomBytes(300 * 1024);
+  fs.writeFileSync(src, bytes);
+  const sent = await a.n.sendFile(`d:${b.n.me.id}`, src);
+  assert.ok(a.n.imagePath(sent.file!)!.endsWith('.png'));
+
+  await until(() => b.got.some((x) => x.m.file), 'b got image msg');
+  const f = b.got.find((x) => x.m.file)!.m.file!;
+  await until(() => !!b.n.imagePath(f), 'b fetched the image');
+  assert.ok(fs.readFileSync(b.n.imagePath(f)!).equals(bytes));
+});
+
 test('add by IP gives clear errors', async () => {
   const a = await makeNode('Asha');
   await assert.rejects(a.n.addByAddress('hello'), /not an IP address/);

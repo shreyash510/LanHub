@@ -9,7 +9,13 @@ export interface ViewState {
   error?: string;
   chats: ChatSummary[];
   /** The chat that is open, if any. */
-  open?: { summary: ChatSummary; msgs: Msg[] };
+  open?: {
+    summary: ChatSummary;
+    /** `image`: an image that can be shown (true = it is on this computer). */
+    msgs: (Msg & { image?: boolean })[];
+    /** Names of people who reacted. */
+    names: Record<string, string>;
+  };
 }
 
 type FromView =
@@ -22,7 +28,11 @@ type FromView =
   | { type: 'createGroup'; name: string; ids: string[] }
   | { type: 'groupMenu' }
   | { type: 'addByIp' }
-  | { type: 'settings' };
+  | { type: 'settings' }
+  | { type: 'react'; mid: string; emoji: string }
+  | { type: 'openImage'; mid: string }
+  | { type: 'sendData'; name: string; data: string }
+  | { type: 'getImage'; mid: string };
 
 export interface ChatViewDeps {
   getState: () => ViewState;
@@ -35,6 +45,11 @@ export interface ChatViewDeps {
   groupMenu: () => void;
   addByIp: () => void;
   settings: () => void;
+  react: (mid: string, emoji: string) => void;
+  openImage: (mid: string) => void;
+  /** A pasted image or file (base64). */
+  sendData: (name: string, data: string) => void;
+  getImage: (mid: string) => Promise<{ fid: string; url: string } | undefined>;
   /** The panel became visible (or VS Code got focus while it is visible). */
   onSeen: () => void;
 }
@@ -111,12 +126,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'settings':
         this.deps.settings();
         break;
+      case 'react':
+        this.deps.react(String(m.mid), String(m.emoji ?? ''));
+        break;
+      case 'openImage':
+        this.deps.openImage(String(m.mid));
+        break;
+      case 'sendData':
+        this.deps.sendData(String(m.name ?? 'file'), String(m.data ?? ''));
+        break;
+      case 'getImage':
+        void this.deps.getImage(String(m.mid)).then((img) => {
+          if (img) void this.view?.webview.postMessage({ type: 'image', mid: m.mid, ...img });
+        });
+        break;
     }
   }
 
   private html(): string {
     const nonce = randomBytes(16).toString('base64');
-    const csp = `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';`;
+    const csp = `default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';`;
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -209,6 +238,40 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   .file .fsize { font-size: 11px; opacity: .75; }
   .file button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
   .me .file button { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  /* Reactions */
+  .msg { position: relative; }
+  .reactBtn { position: absolute; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; padding: 0; border-radius: 50%;
+              font-size: 13px; line-height: 1; opacity: 0; transition: opacity .1s;
+              color: var(--vscode-foreground); background: var(--vscode-editorWidget-background);
+              border: 1px solid var(--vscode-widget-border, transparent); }
+  .them .reactBtn { right: -30px; } .me .reactBtn { left: -30px; }
+  .msg:hover .reactBtn, .reactBtn.open { opacity: 1; }
+  .picker { position: absolute; bottom: calc(100% + 4px); z-index: 5; display: flex; gap: 2px; padding: 4px 6px; border-radius: 20px;
+            background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-widget-border, transparent);
+            box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+  .them .picker { left: 0; } .me .picker { right: 0; }
+  .picker button { background: transparent; padding: 2px 4px; font-size: 18px; line-height: 1; border-radius: 6px; }
+  .picker button:hover { background: var(--vscode-list-hoverBackground); transform: scale(1.2); }
+  .picker button.mine { background: var(--vscode-list-activeSelectionBackground); }
+  .reacts { display: flex; flex-wrap: wrap; gap: 3px; margin: -2px 0 2px; }
+  .me + .reacts, .reacts.me-r { align-self: flex-end; } .reacts.them-r { align-self: flex-start; }
+  .chip { padding: 1px 7px; border-radius: 10px; font-size: 12px; cursor: pointer; user-select: none;
+          background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-widget-border, transparent); }
+  .chip.mine { border-color: var(--vscode-focusBorder); }
+
+  /* Images */
+  .pic { display: block; max-width: 100%; max-height: 260px; border-radius: 6px; margin: 2px 0; cursor: zoom-in; }
+  .picwait { padding: 18px 10px; border-radius: 6px; font-size: 12px; opacity: .8; text-align: center;
+             background: rgba(127,127,127,.15); margin: 2px 0; min-width: 160px; }
+
+  /* Pasted, waiting to be sent */
+  #pending { display: flex; gap: 8px; align-items: center; padding: 6px 8px 0; flex-wrap: wrap; }
+  #pending:empty { display: none; }
+  .pend { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; max-width: 100%;
+          background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-widget-border, transparent); }
+  .pend img { max-height: 56px; max-width: 90px; border-radius: 4px; }
+  .pend .pname { font-size: 12px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pend button { padding: 2px 8px; font-size: 12px; }
   #composer { display: flex; gap: 6px; align-items: flex-end; padding: 6px 8px 10px; }
   #text { resize: none; height: 50px; }
   #composer button { padding: 6px 11px; }
@@ -248,9 +311,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <div id="msgs"></div>
       <button id="downBtn" class="hidden" title="Go to the newest message">↓<span id="downCount" class="hidden"></span></button>
     </div>
+    <div id="pending"></div>
     <div id="composer">
       <button id="attachBtn" class="secondary" title="Share a file (up to 25 MB)">📎</button>
-      <textarea id="text" maxlength="${MAX_TEXT}" placeholder="Type a message (Enter to send)"></textarea>
+      <textarea id="text" maxlength="${MAX_TEXT}" placeholder="Type a message (Enter to send, Ctrl+V to paste an image)"></textarea>
       <button id="sendBtn">Send</button>
     </div>
   </section>
@@ -276,6 +340,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   let screen = 'list';
   let openKey = null;
   let newGroupSelected = new Set();
+  const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+  let pickerMid = null;        // message whose emoji picker is open
+  const images = new Map();    // file id → data URL
+  const asked = new Set();     // file ids we already asked the extension for
+  let pending = [];            // pasted files waiting for Send: { name, size, data, url }
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -379,7 +448,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const d = el('div', 'msg ' + (mine ? 'me' : 'them'));
       if (!mine && c.kind === 'group') d.appendChild(el('div', 'who n' + hash(m.from), m.fromName));
       if (m.text) d.appendChild(el('div', '', m.text));
-      if (m.file) {
+      if (m.file && m.image === true) {
+        // An image that is on this computer: show it.
+        const url = images.get(m.file.fid);
+        if (url) {
+          const img = el('img', 'pic'); img.src = url; img.alt = m.file.name; img.title = 'Click to open ' + m.file.name;
+          img.onclick = () => vscode.postMessage({ type: 'openImage', mid: m.mid });
+          d.appendChild(img);
+        } else {
+          d.appendChild(el('div', 'picwait', '🖼 Loading image…'));
+          if (!asked.has(m.file.fid)) { asked.add(m.file.fid); vscode.postMessage({ type: 'getImage', mid: m.mid }); }
+        }
+      } else if (m.file && m.image === false) {
+        d.appendChild(el('div', 'picwait', '🖼 ' + m.file.name + ' (shows when ' + m.fromName + ' is online)'));
+      } else if (m.file) {
         const f = el('div', 'file');
         f.appendChild(el('span', 'ic', '📄'));
         const info = el('div'); info.append(el('div', 'fname', m.file.name), el('div', 'fsize', fileSize(m.file.size)));
@@ -395,7 +477,39 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         meta.appendChild(t);
       }
       d.appendChild(meta);
+
+      // Reaction button (shows on hover) and the emoji picker.
+      const rb = el('button', 'reactBtn' + (pickerMid === m.mid ? ' open' : ''), '☺');
+      rb.title = 'React';
+      rb.onclick = (e) => { e.stopPropagation(); pickerMid = pickerMid === m.mid ? null : m.mid; renderChat(); };
+      d.appendChild(rb);
+      const myReact = (m.reactions || {})[state.me.id];
+      if (pickerMid === m.mid) {
+        const p = el('div', 'picker');
+        for (const emo of EMOJIS) {
+          const b = el('button', emo === myReact ? 'mine' : '', emo);
+          b.onclick = (e) => { e.stopPropagation(); pickerMid = null; vscode.postMessage({ type: 'react', mid: m.mid, emoji: emo }); renderChat(); };
+          p.appendChild(b);
+        }
+        d.appendChild(p);
+      }
       box.appendChild(d);
+
+      // Reactions under the message: 👍 2  ❤️ 1
+      const r = m.reactions || {};
+      const byEmoji = {};
+      for (const [who, emo] of Object.entries(r)) (byEmoji[emo] = byEmoji[emo] || []).push(who);
+      if (Object.keys(byEmoji).length) {
+        const row = el('div', 'reacts ' + (mine ? 'me-r' : 'them-r'));
+        for (const [emo, who] of Object.entries(byEmoji)) {
+          const chip = el('span', 'chip' + (who.includes(state.me.id) ? ' mine' : ''), emo + (who.length > 1 ? ' ' + who.length : ''));
+          chip.title = who.map((id) => (id === state.me.id ? 'You' : o.names[id] || 'Someone')).join(', ') +
+            (who.includes(state.me.id) ? ' (click to remove yours)' : ' (click to react the same)');
+          chip.onclick = () => vscode.postMessage({ type: 'react', mid: m.mid, emoji: who.includes(state.me.id) ? myReact : emo });
+          row.appendChild(chip);
+        }
+        box.appendChild(row);
+      }
     }
     if (stick) toBottom(); else box.scrollTop = keepTop;
     // Again after the panel has its final size (it may still be opening).
@@ -487,6 +601,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     show('list');
   };
   function send() {
+    if (pending.length) sendPending();
     const t = $('text').value.trim();
     if (!t) return;
     vscode.postMessage({ type: 'send', text: t });
@@ -498,10 +613,89 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
 
+  // Close the emoji picker when clicking anywhere else.
+  document.addEventListener('click', (e) => {
+    if (pickerMid && !(e.target.closest && e.target.closest('.picker'))) { pickerMid = null; if (screen === 'chat') renderChat(); }
+  });
+
+  // ── Paste (or drop) images and files ──
+  function stamp() {
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+  function addFiles(files) {
+    for (const f of files) {
+      if (f.size > 25 * 1024 * 1024) { showPendingError(f.name + ' is bigger than 25 MB.'); continue; }
+      let name = f.name || 'file';
+      // Screenshots come as "image.png": give them a clearer name.
+      if (/^image\\.(png|jpe?g|gif|webp|bmp)$/i.test(name) || !f.name) {
+        const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        name = 'image-' + stamp() + '.' + ext;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = String(reader.result);
+        pending.push({ name, size: f.size, data: url.slice(url.indexOf(',') + 1), url: f.type.startsWith('image/') ? url : '' });
+        renderPending();
+      };
+      reader.readAsDataURL(f);
+    }
+  }
+  function showPendingError(text) {
+    const p = $('pending'); p.textContent = '';
+    const e = el('div', 'pend', '⚠ ' + text); p.appendChild(e);
+    setTimeout(() => renderPending(), 3000);
+  }
+  function renderPending() {
+    const p = $('pending'); p.textContent = '';
+    pending.forEach((f, i) => {
+      const box = el('div', 'pend');
+      if (f.url) { const img = el('img'); img.src = f.url; box.appendChild(img); }
+      else box.appendChild(el('span', '', '📄'));
+      box.appendChild(el('span', 'pname', f.name));
+      const x = el('button', 'secondary', '✕'); x.title = 'Do not send';
+      x.onclick = () => { pending.splice(i, 1); renderPending(); };
+      box.appendChild(x);
+      p.appendChild(box);
+    });
+    if (pending.length) {
+      const send = el('button', '', 'Send ' + (pending.length > 1 ? pending.length + ' files' : (pending[0].url ? 'image' : 'file')));
+      send.onclick = sendPending;
+      p.appendChild(send);
+      $('text').focus();
+    }
+  }
+  function sendPending() {
+    for (const f of pending) vscode.postMessage({ type: 'sendData', name: f.name, data: f.data });
+    pending = [];
+    stick = true;
+    renderPending();
+  }
+  $('text').addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData ? e.clipboardData.files : [])];
+    if (!files.length) return; // normal text paste
+    e.preventDefault();
+    addFiles(files);
+  });
+  $('chat').addEventListener('dragover', (e) => { e.preventDefault(); });
+  $('chat').addEventListener('drop', (e) => {
+    const files = [...(e.dataTransfer ? e.dataTransfer.files : [])];
+    if (!files.length) return;
+    e.preventDefault();
+    addFiles(files);
+  });
+
   window.addEventListener('message', (e) => {
     const m = e.data;
-    if (m.type === 'state') { state = m.state; render(false); }
+    if (m.type === 'state') {
+      const before = state && state.open ? state.open.summary.key : null;
+      state = m.state;
+      // Pasted files belong to one chat: forget them when another chat opens.
+      if ((state.open ? state.open.summary.key : null) !== before) { pending = []; pickerMid = null; renderPending(); }
+      render(false);
+    }
     else if (m.type === 'newGroup') openNewGroup();
+    else if (m.type === 'image') { images.set(m.fid, m.url); if (screen === 'chat') renderChat(); }
   });
   vscode.postMessage({ type: 'ready' });
 </script>

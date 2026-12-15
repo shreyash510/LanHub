@@ -72,6 +72,16 @@ export interface Msg {
   pending?: string[];
   /** A line like "Bob left." */
   system?: boolean;
+  /** Reactions: person id → emoji. */
+  reactions?: Record<string, string>;
+}
+
+/** Images up to this size are fetched by themselves, so they show in the chat. */
+export const MAX_AUTO_IMAGE = 8 * 1024 * 1024;
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
+export function isImage(file: { name: string }): boolean {
+  return IMAGE_EXT.test(file.name);
 }
 
 export interface Contact {
@@ -125,6 +135,7 @@ type Item = { iid: string } & (
   | { k: 'msg'; m: WireMsg }
   | { k: 'group'; g: Group }
   | { k: 'left'; gid: string; id: string; name: string; at: number }
+  | { k: 'react'; to: string; mid: string; emoji: string }
 );
 
 type Wire =
@@ -171,6 +182,8 @@ export interface NodeEvents {
   changed: [];
   /** A new message in a chat (mine too). */
   message: [key: string, msg: Msg, mine: boolean];
+  /** Someone reacted to a message ("" = took the reaction away). */
+  reaction: [key: string, msg: Msg, from: string, emoji: string];
 }
 
 export interface NodeOptions {
@@ -431,6 +444,8 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         this.running = true;
         server.on('error', () => undefined);
         this.startDiscovery();
+        // Images we have not fetched yet (for example, VS Code closed while one was coming).
+        for (const c of Object.values(this.store.chats)) for (const m of c.msgs) if (m.file) this.wantImage(m.file);
         this.timers.push(setInterval(() => this.tick(), timing.retryEveryMs));
         this.tick();
         this.saveNow();
@@ -545,6 +560,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   private tick() {
     const now = Date.now();
     for (const [id, items] of Object.entries(this.store.outbox)) if (items.length) this.connectTo(id);
+    if (this.imageQueue.size) this.fetchImages();
     for (const c of this.conns.values()) {
       if (now - c.lastHeard > timing.deadAfterMs) c.socket.destroy();
       else if (now - c.lastHeard > timing.pingEveryMs / 2) write(c.socket, { t: 'ping' });
@@ -767,7 +783,10 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       const file = cleanFile(w.file);
       if (file && file.owner === peer) m.file = file;
       if (!m.text && !m.file) return;
-      if (this.addMsg(m, true)) this.emit('message', key, m, false);
+      if (this.addMsg(m, true)) {
+        this.emit('message', key, m, false);
+        if (m.file) this.wantImage(m.file);
+      }
       return;
     }
 
@@ -789,6 +808,19 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         if (added.length) this.addSystem(`g:${g.gid}`, `${by} added ${added.join(', ')}.`);
         if (old.name !== g.name) this.addSystem(`g:${g.gid}`, `${by} renamed the group to "${g.name}".`);
       }
+      return;
+    }
+
+    if (item.k === 'react') {
+      const key = item.to === 'd' ? `d:${peer}` : String(item.to);
+      if (key.startsWith('g:') && !this.store.groups[key.slice(2)]?.members.some((m) => m.id === peer)) return;
+      const m = this.store.chats[key]?.msgs.find((x) => x.mid === item.mid);
+      if (!m || m.system) return;
+      const emoji = cleanText(item.emoji).slice(0, 16);
+      m.reactions ??= {};
+      if (emoji) m.reactions[peer] = emoji;
+      else delete m.reactions[peer];
+      this.emit('reaction', key, m, peer, emoji);
       return;
     }
 
@@ -979,6 +1011,11 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     await fs.promises.copyFile(filePath, path.join(this.filesDir, fid));
     progress?.(stat.size, stat.size);
     const file: FileRef = { fid, name: cleanFileName(path.basename(filePath)), size: stat.size, owner: this.store.me.id };
+    if (isImage(file) && file.size <= MAX_AUTO_IMAGE) {
+      // A copy with the right ending, so it can be shown and opened.
+      await fs.promises.mkdir(this.mediaDir, { recursive: true });
+      await fs.promises.copyFile(filePath, path.join(this.mediaDir, fid + path.extname(file.name).toLowerCase()));
+    }
     const m = this.sendMsg(key, '', file);
     if (!m) throw new Error('This chat is not available.');
     return m;
@@ -1035,6 +1072,64 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       await writeAsync(conn.socket, { t: 'fdone', req });
     } catch {
       // they went away
+    }
+  }
+
+  /** React to a message with an emoji; "" (or the same emoji again) takes it away. */
+  react(key: string, mid: string, emoji: string) {
+    const m = this.store.chats[key]?.msgs.find((x) => x.mid === mid);
+    if (!m || m.system) return;
+    const me = this.store.me.id;
+    let e = cleanText(emoji).slice(0, 16);
+    if (m.reactions?.[me] === e) e = '';
+    m.reactions ??= {};
+    if (e) m.reactions[me] = e;
+    else delete m.reactions[me];
+    const to = key.startsWith('d:') ? 'd' : key;
+    for (const peer of this.recipients(key)) this.enqueue(peer, { iid: newId(), k: 'react', to, mid, emoji: e });
+    this.changed();
+  }
+
+  // ── Images shown in the chat ──
+
+  private get mediaDir() {
+    return path.join(path.dirname(this.filesDir), 'media');
+  }
+
+  /** Where this image is on this computer, if it is here yet. */
+  imagePath(file: FileRef): string | undefined {
+    const p = path.join(this.mediaDir, file.fid + (path.extname(file.name).toLowerCase() || '.img'));
+    if (fs.existsSync(p)) return p;
+    const own = path.join(this.filesDir, file.fid);
+    return file.owner === this.store.me.id && fs.existsSync(own) ? own : undefined;
+  }
+
+  private imageQueue = new Map<string, FileRef>();
+  private imageBusy = new Set<string>();
+
+  /** Fetch an image someone shared, so it shows in the chat (tries again when they are online). */
+  private wantImage(file: FileRef) {
+    if (file.owner === this.store.me.id || !isImage(file) || file.size > MAX_AUTO_IMAGE) return;
+    if (this.imagePath(file)) return;
+    this.imageQueue.set(file.fid, file);
+    this.fetchImages();
+  }
+
+  private fetchImages() {
+    for (const file of this.imageQueue.values()) {
+      if (this.imageBusy.size >= 2) return;
+      if (this.imageBusy.has(file.fid) || !this.isOnline(file.owner)) continue;
+      this.imageBusy.add(file.fid);
+      const dest = path.join(this.mediaDir, file.fid + (path.extname(file.name).toLowerCase() || '.img'));
+      void fs.promises
+        .mkdir(this.mediaDir, { recursive: true })
+        .then(() => this.downloadFile(file, dest))
+        .then(() => {
+          this.imageQueue.delete(file.fid);
+          this.emit('changed');
+        })
+        .catch(() => undefined) // try again later
+        .finally(() => this.imageBusy.delete(file.fid));
     }
   }
 

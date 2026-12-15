@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
-import { ChatNode, cleanName, DEFAULT_PORT, localAddresses, MAX_FILE, Msg } from './node';
+import * as fs from 'fs';
+import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddresses, MAX_AUTO_IMAGE, MAX_FILE, Msg } from './node';
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
@@ -37,13 +38,64 @@ export async function activate(context: vscode.ExtensionContext) {
   // ── Panel, People list, status bar ──
   const viewState = (): ViewState => {
     const open = openKey ? chat.summary(openKey) : undefined;
+    let openState: ViewState['open'];
+    if (open && openKey) {
+      const msgs = chat.messages(openKey).map((m) =>
+        m.file && isImage(m.file) && m.file.size <= MAX_AUTO_IMAGE ? { ...m, image: !!chat.imagePath(m.file) } : m
+      );
+      // Names of everyone who reacted, for the tooltip on reactions.
+      const names: Record<string, string> = {};
+      for (const m of msgs) for (const id of Object.keys(m.reactions ?? {})) names[id] = chat.nameOf(id);
+      openState = { summary: open, msgs, names };
+    }
     return {
       me: chat.me,
       myIps: localAddresses(),
       error: startError,
       chats: chat.chats(),
-      open: open && openKey ? { summary: open, msgs: chat.messages(openKey) } : undefined,
+      open: openState,
     };
+  };
+
+  /** An image for the panel, as a data URL (the panel cannot read files itself). */
+  const MIME: Record<string, string> = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+    '.webp': 'image/webp', '.bmp': 'image/bmp',
+  };
+  const imageData = async (mid: string): Promise<{ fid: string; url: string } | undefined> => {
+    const m = openKey ? chat.messages(openKey).find((x) => x.mid === mid) : undefined;
+    const p = m?.file && chat.imagePath(m.file);
+    if (!m?.file || !p) return undefined;
+    const mime = MIME[path.extname(m.file.name).toLowerCase()] ?? 'image/png';
+    const data = await fs.promises.readFile(p);
+    return { fid: m.file.fid, url: `data:${mime};base64,${data.toString('base64')}` };
+  };
+
+  const openImage = (mid: string) => {
+    const m = openKey ? chat.messages(openKey).find((x) => x.mid === mid) : undefined;
+    const p = m?.file && chat.imagePath(m.file);
+    if (p) void vscode.commands.executeCommand('vscode.open', vscode.Uri.file(p));
+  };
+
+  /** Pasted image or file: save it to a temp file, then share it like 📎. */
+  const sendData = async (name: string, base64: string) => {
+    const key = openKey;
+    if (!key) return;
+    const clean = cleanFileName(name);
+    // A temp folder of its own, so the file keeps its own name.
+    const dir = path.join(os.tmpdir(), 'lan-chess-paste', `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    try {
+      const data = Buffer.from(base64, 'base64');
+      if (data.length > MAX_FILE) throw new Error(`It is ${fileSize(data.length)}; the limit is 25 MB.`);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const tmp = path.join(dir, clean);
+      await fs.promises.writeFile(tmp, data);
+      await chat.sendFile(key, tmp);
+    } catch (e) {
+      void vscode.window.showErrorMessage(`${clean} was not sent. ${(e as Error).message}`);
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
   };
 
   const people = new PeopleView();
@@ -305,12 +357,28 @@ export async function activate(context: vscode.ExtensionContext) {
       openChat(chat.createGroup(name, ids));
     },
     groupMenu: () => void groupMenu(),
+    react: (mid, emoji) => {
+      if (openKey) chat.react(openKey, mid, emoji);
+    },
+    openImage,
+    sendData: (name, data) => void sendData(name, data),
+    getImage: async (mid) => imageData(mid).catch(() => undefined),
     addByIp: () => void addByIp(),
     settings: () => void settings(),
     onSeen: update,
   });
 
   chat.on('changed', update);
+  chat.on('reaction', (key, m, from, emoji) => {
+    update();
+    // Tell me when someone reacts to my message (like WhatsApp).
+    if (!emoji || m.from !== chat.me.id || config().get<string>('notifications', 'whenHidden') === 'off') return;
+    if (looking() && openKey === key) return;
+    const what = m.file ? m.file.name : m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text;
+    void vscode.window
+      .showInformationMessage(`${chat.nameOf(from)} reacted ${emoji} to: "${what}"`, 'Open chat')
+      .then((pick) => pick && openChat(key));
+  });
   chat.on('message', (key, m, mine) => {
     update();
     if (!mine && !m.system) {
