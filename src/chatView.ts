@@ -182,7 +182,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   .chead .mid { flex: 1; min-width: 0; }
   .chead .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chead .sub { font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding: 10px 10px 6px; min-height: 60px; }
+  .msgwrap { flex: 1; min-height: 60px; position: relative; display: flex; }
+  #msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding: 10px 10px 6px; }
+  #downBtn { position: absolute; right: 14px; bottom: 10px; width: 34px; height: 34px; border-radius: 50%; padding: 0;
+             font-size: 17px; line-height: 1; box-shadow: 0 2px 6px rgba(0,0,0,.35);
+             color: var(--vscode-foreground); background: var(--vscode-editorWidget-background);
+             border: 1px solid var(--vscode-widget-border, transparent); }
+  #downBtn:hover { background: var(--vscode-list-hoverBackground); }
+  #downCount { position: absolute; top: -6px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+               border-radius: 9px; background: #2fbf71; color: #fff; font-size: 11px; font-weight: 700;
+               display: flex; align-items: center; justify-content: center; }
   .msg { max-width: 85%; padding: 5px 9px 4px; border-radius: 9px; white-space: pre-wrap; word-wrap: break-word; user-select: text; }
   .msg .who { font-size: 11px; font-weight: 600; margin-bottom: 1px; }
   .msg .meta { font-size: 10px; opacity: .7; text-align: right; margin-top: 2px; white-space: nowrap; }
@@ -235,7 +244,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <div class="mid"><div id="chatTitle" class="title"></div><div id="chatSub" class="sub"></div></div>
       <button id="groupBtn" class="icon hidden" title="Group: add people, members, leave">⋯</button>
     </div>
-    <div id="msgs"></div>
+    <div class="msgwrap">
+      <div id="msgs"></div>
+      <button id="downBtn" class="hidden" title="Go to the newest message">↓<span id="downCount" class="hidden"></span></button>
+    </div>
     <div id="composer">
       <button id="attachBtn" class="secondary" title="Share a file (up to 25 MB)">📎</button>
       <textarea id="text" maxlength="${MAX_TEXT}" placeholder="Type a message (Enter to send)"></textarea>
@@ -349,8 +361,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     $('groupBtn').classList.toggle('hidden', c.kind !== 'group');
 
     const box = $('msgs');
-    const atBottom = force || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    if (force) { stick = true; unseen = 0; seenCount = o.msgs.length; }
+    // New messages from others while scrolled up: count them on the ↓ button.
+    if (!stick && o.msgs.length > seenCount) {
+      unseen += o.msgs.slice(seenCount).filter((m) => !m.system && m.from !== state.me.id).length;
+    }
+    seenCount = o.msgs.length;
     const keepTop = box.scrollTop;
+    redrawing = true; // scroll events caused by the redraw are not the user scrolling
     box.textContent = '';
     let lastDay = '';
     for (const m of o.msgs) {
@@ -379,8 +397,42 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       d.appendChild(meta);
       box.appendChild(d);
     }
-    box.scrollTop = atBottom ? box.scrollHeight : keepTop;
+    if (stick) toBottom(); else box.scrollTop = keepTop;
+    // Again after the panel has its final size (it may still be opening).
+    requestAnimationFrame(() => {
+      if (stick) toBottom();
+      updateDown();
+    });
+    clearTimeout(redrawTimer);
+    redrawTimer = setTimeout(() => { redrawing = false; if (stick) toBottom(); updateDown(); }, 80);
   }
+
+  // ── Stay at the newest message; ↓ button when scrolled up ──
+  let stick = true;      // keep the chat scrolled to the bottom
+  let unseen = 0;        // new messages below while scrolled up
+  let seenCount = 0;
+  let redrawing = false;
+  let redrawTimer;
+  function nearBottom() { const b = $('msgs'); return b.scrollHeight - b.scrollTop - b.clientHeight < 40; }
+  function toBottom() {
+    const b = $('msgs');
+    b.scrollTop = b.scrollHeight;
+  }
+  function updateDown() {
+    const show = !nearBottom();
+    $('downBtn').classList.toggle('hidden', !show);
+    $('downCount').textContent = unseen > 99 ? '99+' : String(unseen);
+    $('downCount').classList.toggle('hidden', !show || unseen === 0);
+  }
+  $('msgs').addEventListener('scroll', () => {
+    if (redrawing) return;
+    stick = nearBottom();
+    if (stick) unseen = 0;
+    updateDown();
+  });
+  $('downBtn').onclick = () => { stick = true; unseen = 0; toBottom(); updateDown(); };
+  // When the panel or the message box changes size, stay at the bottom.
+  new ResizeObserver(() => { if (stick) toBottom(); updateDown(); }).observe($('msgs'));
 
   // ── New group ──
   function renderNewGroup() {
@@ -439,6 +491,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!t) return;
     vscode.postMessage({ type: 'send', text: t });
     $('text').value = '';
+    stick = true; // my own message: go to the bottom
   }
   $('sendBtn').onclick = send;
   $('text').addEventListener('keydown', (e) => {
