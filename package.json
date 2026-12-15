@@ -1,0 +1,120 @@
+{
+  "name": "vscode-chess",
+  "displayName": "LAN Chess",
+  "description": "Chat (and later play chess) with another computer on the same network, inside VS Code.",
+  "version": "0.1.0",
+  "publisher": "turbosoft",
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "lanChess",
+          "title": "LAN Chess",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "lanChess": [
+        {
+          "type": "webview",
+          "id": "lanChess.chat",
+          "name": "Chat"
+        },
+        {
+          "id": "lanChess.people",
+          "name": "People",
+          "size": 1
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "lanChess.people",
+        "contents": "Not in a chat yet."
+      }
+    ],
+    "commands": [
+      {
+        "command": "lanChess.open",
+        "title": "Open Chat",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.host",
+        "title": "Host a Chat",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.join",
+        "title": "Join a Chat",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.leave",
+        "title": "Leave Chat",
+        "category": "LAN Chess",
+        "icon": "$(debug-disconnect)",
+        "enablement": "lanChess.active"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "lanChess.leave",
+          "when": "view == lanChess.chat && lanChess.active",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "LAN Chess",
+      "properties": {
+        "lanChess.port": {
+          "type": "integer",
+          "default": 47800,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Network port used to host and join. All computers must use the same port."
+        },
+        "lanChess.notifications": {
+          "type": "string",
+          "enum": [
+            "whenHidden",
+            "always",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Show a VS Code notification for new messages when the chat panel is closed or VS Code is in the background",
+            "Show a notification for every new message",
+            "Never show notifications"
+          ],
+          "default": "whenHidden",
+          "description": "VS Code notifications for new chat messages."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
+    "package": "npm run compile && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && npx -y @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/vscode-chess-0.1.0.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}

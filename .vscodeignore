@@ -1,0 +1,11 @@
+# Only the built extension goes into the .vsix.
+src/**
+out/test/**
+**/*.map
+**/*.ts
+node_modules/**
+.vscode/**
+dist/**
+tsconfig.json
+.gitignore
+package-lock.json
