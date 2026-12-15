@@ -94,6 +94,19 @@ export function activate(context: vscode.ExtensionContext) {
     view.clearLines();
   };
 
+  const changeName = async () => {
+    const name = await vscode.window.showInputBox({
+      title: 'Change my name',
+      prompt: 'Others in the chat see this name.',
+      value: getName(),
+      validateInput: (v) => (v.trim() ? undefined : 'Type a name'),
+    });
+    if (!name?.trim()) return;
+    await saveName(name);
+    chat.rename(getName());
+    view.setName(getName());
+  };
+
   const host = async (name: string) => {
     await saveName(name);
     resetLines();
@@ -288,7 +301,34 @@ export function activate(context: vscode.ExtensionContext) {
       view.reveal();
       await join(getName(), ip, code);
     }),
-    vscode.commands.registerCommand('lanChess.leave', () => leave())
+    vscode.commands.registerCommand('lanChess.leave', () => leave()),
+    vscode.commands.registerCommand('lanChess.rename', () => changeName()),
+    vscode.commands.registerCommand('lanChess.settings', async () => {
+      const mode = config().get<string>('notifications', 'whenHidden');
+      const modeLabel: Record<string, string> = {
+        whenHidden: 'When the chat is closed',
+        always: 'For every message',
+        off: 'Off',
+      };
+      const pick = await vscode.window.showQuickPick(
+        [
+          { id: 'name', label: '$(account) Change my name', description: getName() },
+          { id: 'notify', label: '$(bell) Notifications', description: modeLabel[mode] ?? mode },
+          { id: 'all', label: '$(gear) All LAN Chess settings', description: 'port and more' },
+        ],
+        { title: 'LAN Chess: Profile & Settings', placeHolder: 'Choose what to change' }
+      );
+      if (pick?.id === 'name') await changeName();
+      else if (pick?.id === 'notify') {
+        const choice = await vscode.window.showQuickPick(
+          Object.entries(modeLabel).map(([id, label]) => ({ id, label, picked: id === mode, description: id === mode ? 'now' : '' })),
+          { title: 'Show a VS Code notification for new messages' }
+        );
+        if (choice) await config().update('notifications', choice.id, vscode.ConfigurationTarget.Global);
+      } else if (pick?.id === 'all') {
+        void vscode.commands.executeCommand('workbench.action.openSettings', '@ext:turbosoft.vscode-chess');
+      }
+    })
   );
 
   // ── Come back to the chat we were in before VS Code closed ──

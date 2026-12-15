@@ -106,6 +106,29 @@ test('same name gets a number', async () => {
   host.leave();
 });
 
+test('changing my name during a chat: everyone sees it', async () => {
+  const { host, rec: hr, port, code } = await startHost('Alice');
+  const { g: bob, rec: br } = await joinAs('Bob', port, code);
+  await until(() => room(host).members.length === 2, 'joined');
+
+  bob.rename('Robert');
+  await until(() => names(host).includes('Robert') && names(bob).includes('Robert'), 'guest renamed');
+  assert.ok(hr.notices.includes('Bob is now called Robert.'));
+  bob.send('hi');
+  await until(() => hr.messages.some((x) => x.m.name === 'Robert'), 'new name on messages');
+
+  host.rename('Alicia');
+  await until(() => names(bob).includes('Alicia'), 'host renamed');
+  assert.ok(br.notices.includes('Alice is now called Alicia.'));
+
+  // Taking someone else's name gets a number.
+  bob.rename('alicia');
+  await until(() => names(host).includes('alicia 2'), 'unique');
+
+  bob.leave();
+  host.leave();
+});
+
 test('wrong code is refused', async () => {
   const { host, port, code } = await startHost();
   const g = new ChatLink();

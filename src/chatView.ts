@@ -111,6 +111,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: 'line', line });
   }
 
+  /** My name changed (from the settings menu). */
+  setName(name: string) {
+    this.post({ type: 'name', name });
+  }
+
   /** Replace everything on screen with these lines. */
   showLines(lines: ChatLine[]) {
     this.post({ type: 'lines', lines });
@@ -405,6 +410,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       addLine(m.line);
     } else if (m.type === 'lines') {
       setLines(m.lines);
+    } else if (m.type === 'name') {
+      $('name').value = m.name || '';
     } else if (m.type === 'notice') {
       setNotice(m.text);
     }

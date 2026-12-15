@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat (and later play chess) with another computer on the same network, inside VS Code.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -52,6 +52,17 @@
         "category": "LAN Chess"
       },
       {
+        "command": "lanChess.settings",
+        "title": "Profile & Settings",
+        "category": "LAN Chess",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "lanChess.rename",
+        "title": "Change My Name",
+        "category": "LAN Chess"
+      },
+      {
         "command": "lanChess.host",
         "title": "Host a Chat",
         "category": "LAN Chess"
@@ -71,6 +82,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "lanChess.settings",
+          "when": "view == lanChess.chat",
+          "group": "navigation@0"
+        },
         {
           "command": "lanChess.leave",
           "when": "view == lanChess.chat && lanChess.active",
@@ -110,7 +126,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
-    "package": "npm run compile && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && npx -y @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/vscode-chess-0.1.0.vsix"
+    "package": "npm run compile && node -e \"require('fs').mkdirSync('dist',{recursive:true})\" && npx -y @vscode/vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/vscode-chess-0.1.1.vsix"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

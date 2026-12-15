@@ -97,6 +97,7 @@ type Wire =
   // guest -> host
   | { t: 'hello'; p: string; name: string; code: string; id: string; epoch?: string; since?: number }
   | { t: 'say'; text: string }
+  | { t: 'rename'; name: string }
   | { t: 'bye' }
   | { t: 'fput'; fid: string; name: string; size: number }
   | { t: 'fpart'; fid: string; data: string }
@@ -439,6 +440,7 @@ export class ChatLink extends EventEmitter<ChatLinkEvents> {
         guest.lastHeard = Date.now();
         if (msg.t === 'say') this.publish(guest.id, guest.name, msg.text);
         else if (msg.t === 'bye') this.dropGuest(guest, false);
+        else if (msg.t === 'rename') this.renameMember(guest, msg.name);
         else if (msg.t === 'fput' || msg.t === 'fpart' || msg.t === 'fend') this.onUpload(guest, msg);
         else if (msg.t === 'fget') void this.serveFile(guest.socket, String(msg.id));
         return;
@@ -499,6 +501,19 @@ export class ChatLink extends EventEmitter<ChatLinkEvents> {
       const candidate = `${name.slice(0, MAX_NAME - 3)} ${n}`;
       if (!taken.has(candidate.toLowerCase())) return candidate;
     }
+  }
+
+  /** A guest (or the host itself, with no guest) changed their name. */
+  private renameMember(guest: Guest | undefined, rawName: unknown) {
+    const id = guest ? guest.id : this.myId;
+    const old = guest ? guest.name : this.myName;
+    const name = this.uniqueName(cleanName(rawName), id);
+    if (name === old) return;
+    if (guest) guest.name = name;
+    else this.myName = name;
+    this.broadcast({ t: 'members', members: this.hostMembers() });
+    this.note(`${old} is now called ${name}.`);
+    this.setHostState();
   }
 
   private dropGuest(guest: Guest, lostConnection: boolean) {
@@ -910,6 +925,15 @@ export class ChatLink extends EventEmitter<ChatLinkEvents> {
     if (!this.socket) return false;
     write(this.socket, { t: 'say', text: cleanText(text) });
     return true;
+  }
+
+  /** Change my name. In a chat, everyone sees the new name. */
+  rename(name: string) {
+    const clean = cleanName(name);
+    const s = this._state;
+    if (s.kind === 'room' && s.role === 'host') return this.renameMember(undefined, clean);
+    this.myName = clean;
+    if (s.kind === 'room' && this.socket) write(this.socket, { t: 'rename', name: clean });
   }
 
   /**
