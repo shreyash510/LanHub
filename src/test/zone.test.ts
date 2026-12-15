@@ -177,3 +177,32 @@ test('someone who does not come back is taken out', async () => {
     timing.roomAwayMs = old;
   }
 });
+
+test('a finished or waiting room never blocks creating or joining; a live game does', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.addByAddress('127.0.0.1', b.port);
+
+  // Asha has an old chess room that is over (like after a game).
+  a.createRoom('w', 'chess');
+  const old = room(a)!.id;
+  // She can still create a Ludo room: the old one is closed by itself.
+  a.createRoom('0', 'ludo');
+  assert.equal(room(a)!.game, 'ludo');
+  assert.notEqual(room(a)!.id, old);
+  // And then a tic-tac-toe room.
+  a.createRoom('w', 'ttt');
+  assert.equal(room(a)!.game, 'ttt');
+  await until(() => b.zoneState().rooms.some((r) => r.game === 'ttt'), 'bob sees the new room');
+  assert.equal(b.zoneState().rooms.length, 1); // the old rooms are gone
+
+  // Bob waits in his own room, then joins Asha's instead.
+  b.createRoom('random', 'chess');
+  await b.zoneAct({ a: 'join', id: room(a)!.id });
+  await until(() => room(b)?.game === 'ttt' && room(b)!.state === 'playing', 'bob joined asha');
+
+  // Now both are playing: creating another room is refused with a note.
+  a.createRoom('w', 'chess');
+  assert.equal(room(a)!.game, 'ttt');
+  assert.match(a.zoneState().note ?? '', /Finish or leave your game first/);
+});

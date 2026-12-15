@@ -1575,8 +1575,36 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   }
 
   /** Open a room. Everyone on the network sees it. */
+  /** Am I a player in a game that is going on right now? Then I should not jump to another room. */
+  private inLiveGame(): boolean {
+    const r = this.zone.view() ?? this.joined?.room;
+    if (!r || r.state !== 'playing') return false;
+    const me = this.store.me.id;
+    return r.ludo ? r.ludo.seats.some((s) => s?.id === me) : r.w?.id === me || r.b?.id === me;
+  }
+
+  /** Leave the room I am in (a waiting or finished one, or one I only watch), to create or join another. */
+  private leaveCurrentRoom() {
+    if (this.zone.info()) {
+      this.zone.act(this.store.me.id, this.store.me.name, { a: 'leave' });
+      this.zoneChanged();
+    } else if (this.joined) {
+      const { owner, room } = this.joined;
+      this.joined = undefined;
+      this.leftRooms.add(room.id);
+      const conn = this.conns.get(owner);
+      if (conn) write(conn.socket, { t: 'zact', act: { a: 'leave' } });
+    }
+  }
+
   createRoom(side: string, game: GameId = 'chess') {
-    if (!this.running || this.joined || this.zone.info()) return;
+    if (!this.running) return;
+    if (this.inLiveGame()) {
+      this.zoneNote = 'Finish or leave your game first.';
+      this.emit('changed');
+      return;
+    }
+    this.leaveCurrentRoom();
     this.zoneNote = undefined;
     this.zone.create(this.store.me.name, side, isGame(game) ? game : 'chess');
     for (const id of Object.keys(this.store.contacts)) this.connectTo(id);
@@ -1587,6 +1615,18 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   async zoneAct(act: ZoneAction): Promise<void> {
     if (!this.running) return;
     this.zoneNote = undefined;
+    // Joining another room: leave the one I am in first (unless I am playing in it).
+    if (act.a === 'join') {
+      const current = this.zone.info()?.id ?? this.joined?.room.id;
+      if (current && current !== act.id) {
+        if (this.inLiveGame()) {
+          this.zoneNote = 'Finish or leave your game first.';
+          this.emit('changed');
+          return;
+        }
+        this.leaveCurrentRoom();
+      }
+    }
     if (this.zone.info()) {
       this.zone.act(this.store.me.id, this.store.me.name, act);
       this.zoneChanged();

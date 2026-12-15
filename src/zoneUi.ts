@@ -216,6 +216,8 @@ export const ZONE_JS = String.raw`
   const zAct = (act) => vscode.postMessage({ type: 'zoneAct', act });
   const zColor = (r) => r.ludo ? (zLudoSeat(r) >= 0 ? 'p' : null)
     : (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
+  /** Am I playing a game that is going on right now? */
+  const zPlaying = (r) => !!r && r.state === 'playing' && !!zColor(r);
   /** My seat in a Ludo room (0 Red … 3 Blue), or -1. */
   const zLudoSeat = (r) => r.ludo ? r.ludo.seats.findIndex((x) => x && x.id === state.me.id) : -1;
   const zSquareName = (i) => 'abcdefgh'[i % 8] + (8 - (i >> 3));
@@ -283,8 +285,10 @@ export const ZONE_JS = String.raw`
     if (!onBoard) {
       if (!r) { zSeen = ''; zLastLine = ''; zSel = -1; zPromo = null; zAsk = ''; }
       $('zTitle').textContent = 'Zone'; $('zSub').textContent = 'Games and rooms';
-      $('zCreate').disabled = !!state.error || !!r;
-      $('zCreate').title = r ? 'Leave your room first to create a new one' : 'Create a room for the game you picked';
+      // Only a game you are playing right now stops you; an old or waiting room is left by itself.
+      const busy = zPlaying(r);
+      $('zCreate').disabled = !!state.error || busy;
+      $('zCreate').title = busy ? 'Finish or leave your game first' : r ? 'Leaves your current room and creates a new one' : 'Create a room for the game you picked';
       renderMine(r);
       renderGames(z.rooms);
       renderRooms(z.rooms);
@@ -575,7 +579,10 @@ export const ZONE_JS = String.raw`
     mid.append(t, el('div', 'sub', what));
     const open = el('button', 'secondary main', 'Open');
     open.onclick = () => { zShowRoom = true; renderZone(); };
-    box.append(mid, open);
+    const leave = el('button', 'secondary', zAsk === 'leave' ? 'Sure? Leave' : 'Leave');
+    leave.title = 'Leave this room';
+    leave.onclick = () => { if (zPlaying(r)) zSure('leave', { a: 'leave' }); else zAct({ a: 'leave' }); };
+    box.append(mid, open, leave);
   }
 
   function renderGames(rooms) {
@@ -608,8 +615,9 @@ export const ZONE_JS = String.raw`
           (r.watching ? ' · ' + r.watching + ' watching' : ''))
       );
       const b = el('button', 'secondary' + (r.open ? ' main' : ''), r.open ? 'Join' : 'Watch');
-      b.disabled = !!mine;
-      b.title = mine ? 'Leave your room first' : '';
+      const busy = zPlaying(state.zone.room);
+      b.disabled = busy;
+      b.title = busy ? 'Finish or leave your game first' : mine ? 'Leaves your current room' : '';
       b.onclick = () => { zShowRoom = true; zAct({ a: 'join', id: r.id }); };
       row.append(mid, b); rows.appendChild(row);
     }
