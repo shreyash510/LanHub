@@ -24,6 +24,21 @@ export const ZONE_CSS = /* css */ `
   .znew button { flex: 1; }
   .znew select { font: inherit; padding: 4px; border-radius: 3px; color: var(--vscode-dropdown-foreground);
                  background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, transparent); }
+  .znew select { flex: none; }
+  #zMine { margin: 10px 12px 2px; padding: 8px 10px; border-radius: 4px; display: flex; align-items: center; gap: 10px;
+           border: 1px solid var(--line); background: var(--vscode-editorWidget-background); }
+  #zMine .mid { flex: 1; min-width: 0; }
+  #zMine .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #zMine .sub { font-size: 12px; opacity: .8; }
+  .zgame { display: flex; align-items: center; gap: 10px; padding: 7px 12px; cursor: pointer; }
+  .zgame:hover { background: var(--vscode-list-hoverBackground); }
+  .zgame.on { background: var(--vscode-list-inactiveSelectionBackground); }
+  .zgame .gi { flex: none; width: 34px; height: 34px; border-radius: 6px; display: flex; align-items: center; justify-content: center;
+               font-size: 22px; border: 1px solid var(--line); font-family: 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', sans-serif; }
+  .zgame .mid { flex: 1; min-width: 0; }
+  .zgame .title { font-weight: 600; }
+  .zgame .sub { font-size: 12px; opacity: .75; }
+  .zgi { font-family: 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', sans-serif; margin-right: 4px; }
   .zrow { display: flex; align-items: center; gap: 10px; padding: 7px 12px; }
   .zrow .mid { flex: 1; min-width: 0; }
   .zrow .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -76,13 +91,18 @@ export const ZONE_HTML = /* html */ `
     </div>
     <div id="zNote" class="znote hidden"></div>
     <div id="zLobby">
+      <div id="zMine" class="hidden"></div>
+      <div class="sect">Games</div>
+      <div id="zGames"></div>
+      <div class="sect">Create a room</div>
       <div class="znew">
-        <button id="zCreate" class="secondary main">Create a room</button>
+        <select id="zGame" title="Game" aria-label="Game"></select>
         <select id="zSide" title="Your pieces" aria-label="Your pieces">
           <option value="random">Any color</option><option value="w">White</option><option value="b">Black</option>
         </select>
+        <button id="zCreate" class="secondary main">Create room</button>
       </div>
-      <div class="sect">Rooms</div>
+      <div class="sect" id="zRoomsTitle">Rooms</div>
       <div id="zRows"></div>
     </div>
     <div id="zRoom" class="hidden">
@@ -113,6 +133,14 @@ export const ZONE_JS = String.raw`
   let zSeen = '';         // room + number of moves on screen
   let zLastLine = '';
   let zStick = true;      // keep the room chat at the newest message
+  /** Games in the Zone. Only chess for now; more can be added here. */
+  const GAMES = [{ id: 'chess', name: 'Chess', icon: '♞', about: '2 players · others can watch' }];
+  let zGameFilter = 'chess'; // rooms list shows this game
+  /** The board shows only after "Open", "Join", "Watch" or "Create room"; the Zone always opens on the lobby. */
+  let zShowRoom = false;
+  for (const g of GAMES) {
+    const o = el('option', '', g.name); o.value = g.id; $('zGame').appendChild(o);
+  }
   const zAct = (act) => vscode.postMessage({ type: 'zoneAct', act });
   const zColor = (r) => (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
   const zSquareName = (i) => 'abcdefgh'[i % 8] + (8 - (i >> 3));
@@ -171,13 +199,19 @@ export const ZONE_JS = String.raw`
     const z = state.zone, r = z.room;
     $('zNote').textContent = r && !z.online ? 'Connection lost. Waiting for the person who created this room…' : z.note || '';
     $('zNote').classList.toggle('hidden', !$('zNote').textContent);
-    $('zLobby').classList.toggle('hidden', !!r);
-    $('zRoom').classList.toggle('hidden', !r);
-    $('zLeave').classList.toggle('hidden', !r);
-    if (!r) {
-      zSeen = ''; zLastLine = ''; zSel = -1; zPromo = null; zAsk = '';
-      $('zTitle').textContent = 'Zone'; $('zSub').textContent = '';
-      $('zCreate').disabled = !!state.error;
+    if (!r) zShowRoom = false;
+    const onBoard = !!r && zShowRoom;
+    $('zLobby').classList.toggle('hidden', onBoard);
+    $('zRoom').classList.toggle('hidden', !onBoard);
+    $('zLeave').classList.toggle('hidden', !onBoard);
+    $('zBack').title = onBoard ? 'Back to games and rooms' : 'Back to chats';
+    if (!onBoard) {
+      if (!r) { zSeen = ''; zLastLine = ''; zSel = -1; zPromo = null; zAsk = ''; }
+      $('zTitle').textContent = 'Zone'; $('zSub').textContent = 'Games and rooms';
+      $('zCreate').disabled = !!state.error || !!r;
+      $('zCreate').title = r ? 'Leave your room first to create a new one' : 'Create a room for the game you picked';
+      renderMine(r);
+      renderGames(z.rooms);
       renderRooms(z.rooms);
       return;
     }
@@ -286,18 +320,61 @@ export const ZONE_JS = String.raw`
     }
   }
 
+  /** The game of a room (all rooms are chess for now). */
+  const zGameOf = (room) => GAMES.find((g) => g.id === (room.game || 'chess')) || GAMES[0];
+
+  /** "Your game" card: the room I am in, with Open (the board does not open by itself). */
+  function renderMine(r) {
+    const box = $('zMine'); box.textContent = '';
+    box.classList.toggle('hidden', !r);
+    if (!r) return;
+    const me = zColor(r), g = zGameOf(r);
+    let what = me ? 'You are playing' : 'You are watching';
+    if (r.state === 'waiting') what = 'Waiting for someone to join';
+    else if (r.state === 'over') what = r.result ? r.result.text : 'Game over';
+    else if (me && r.turn === me) what = 'Your turn' + (r.check ? ' · check' : '');
+    else if (me && r.drawBy && r.drawBy !== me) what = 'They offer a draw';
+    const mid = el('div', 'mid');
+    const t = el('div', 'title'); t.append(el('span', 'zgi', g.icon + '︎'), r.name);
+    mid.append(t, el('div', 'sub', what));
+    const open = el('button', 'secondary main', 'Open');
+    open.onclick = () => { zShowRoom = true; renderZone(); };
+    box.append(mid, open);
+  }
+
+  function renderGames(rooms) {
+    const box = $('zGames'); box.textContent = '';
+    for (const g of GAMES) {
+      const n = rooms.filter((r) => zGameOf(r).id === g.id && r.open).length;
+      const row = el('div', 'zgame' + (zGameFilter === g.id ? ' on' : ''));
+      const mid = el('div', 'mid');
+      mid.append(el('div', 'title', g.name), el('div', 'sub', g.about + ' · ' + (n ? n + ' open room' + (n > 1 ? 's' : '') : 'no open rooms')));
+      row.append(el('div', 'gi', g.icon + '︎'), mid);
+      row.title = 'Show ' + g.name + ' rooms';
+      row.onclick = () => { zGameFilter = g.id; $('zGame').value = g.id; renderZone(); };
+      box.appendChild(row);
+    }
+  }
+
   function renderRooms(rooms) {
     const rows = $('zRows'); rows.textContent = '';
-    if (!rooms.length) rows.appendChild(el('div', 'empty', 'No rooms yet. Create one, and everyone on your network will see it here.'));
-    for (const r of rooms) {
+    const g = GAMES.find((x) => x.id === zGameFilter) || GAMES[0];
+    $('zRoomsTitle').textContent = g.name + ' rooms';
+    const mine = state.zone.room && state.zone.room.id;
+    const list = rooms.filter((r) => zGameOf(r).id === g.id && r.id !== mine);
+    if (!list.length) rows.appendChild(el('div', 'empty', 'No ' + g.name.toLowerCase() + ' rooms yet. Create one above, and everyone on your network will see it here.'));
+    for (const r of list) {
       const row = el('div', 'zrow'), mid = el('div', 'mid');
+      const t = el('div', 'title'); t.append(el('span', 'zgi', g.icon + '︎'), r.name);
       mid.append(
-        el('div', 'title', r.name),
+        t,
         el('div', 'sub', (r.state === 'playing' ? r.players.join(' and ') : r.open ? 'Waiting for a player' : 'Finished') +
           (r.watching ? ' · ' + r.watching + ' watching' : ''))
       );
       const b = el('button', 'secondary' + (r.open ? ' main' : ''), r.open ? 'Join' : 'Watch');
-      b.onclick = () => zAct({ a: 'join', id: r.id });
+      b.disabled = !!mine;
+      b.title = mine ? 'Leave your room first' : '';
+      b.onclick = () => { zShowRoom = true; zAct({ a: 'join', id: r.id }); };
       row.append(mid, b); rows.appendChild(row);
     }
   }
@@ -314,9 +391,14 @@ export const ZONE_JS = String.raw`
   new ResizeObserver(() => { if (zStick) $('zLines').scrollTop = $('zLines').scrollHeight; }).observe($('zLines'));
   $('zSend').onclick = zSend;
   $('zText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); zSend(); } });
-  $('zCreate').onclick = () => zAct({ a: 'create', side: $('zSide').value });
-  $('zoneBtn').onclick = () => vscode.postMessage({ type: 'zone', open: true });
-  $('zBack').onclick = () => vscode.postMessage({ type: 'zone', open: false });
+  $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value }); };
+  $('zGame').onchange = () => { zGameFilter = $('zGame').value; renderZone(); };
+  $('zoneBtn').onclick = () => { zShowRoom = false; vscode.postMessage({ type: 'zone', open: true }); };
+  $('zBack').onclick = () => {
+    // Board → lobby; lobby → chats.
+    if (zShowRoom && state.zone.room) { zShowRoom = false; renderZone(); return; }
+    vscode.postMessage({ type: 'zone', open: false });
+  };
   $('zLeave').onclick = () => {
     const r = state.zone.room;
     // Ask first only when leaving ends a game.

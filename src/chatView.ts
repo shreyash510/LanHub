@@ -806,7 +806,12 @@ ${ZONE_HTML}
     $('error').textContent = state.error || '';
     $('error').classList.toggle('hidden', !state.error);
     $('zoneDot').classList.toggle('hidden', !state.zone.dot);
-    if (state.zone.open) { if (screen !== 'zone') show('zone'); renderZone(); return; }
+    if (state.zone.open) {
+      // The Zone always opens on games and rooms, never straight on a board.
+      if (screen !== 'zone') { show('zone'); zShowRoom = false; }
+      renderZone();
+      return;
+    }
     if (screen === 'newGroup') { renderNewGroup(); return; }
     if (state.open) {
       const changedChat = openKey !== state.open.summary.key;

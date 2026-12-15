@@ -59,9 +59,13 @@ You get a notification when someone reacts to your message.
 
 ## Zone (chess)
 
-Click **Zone** (before **＋ Group**).
+Click **Zone** (before **＋ Group**). The Zone always opens on **games and rooms**, never straight on a board:
 
-- **Create a room:** choose your color and click **Create a room**. Everyone on the network sees it in their Zone.
+- **Games:** the games you can play (only ♞ **Chess** for now). Click a game to see its rooms.
+- **Your game:** if you are in a room, a card shows it (for example "Your turn") with **Open**.
+- **←** on the board goes back to games and rooms; **←** there goes back to your chats.
+- **Create a room:** pick the **game** and your **color** in the dropdowns, then **Create room**. Everyone on the
+  network sees it in their Zone.
 - **Join:** the first person to click **Join** plays against you. After that, others can **Watch**.
 - **Play:** click a piece, then one of the marked squares (or drag it). Only correct moves are possible.
 - **Look:** uses your VS Code theme in quiet greys, with no colors of its own. Dots mark where a piece can go, a ring marks a piece you can take.
