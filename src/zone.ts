@@ -24,6 +24,10 @@ export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac
 /** Ludo in a room (2–4 players). Seats: 0 Red, 1 Green, 2 Yellow, 3 Blue. */
 export interface LudoState {
   seats: (Person | null)[];
+  /** How many players this room is for (2–4); the game starts when they are all in. */
+  size?: number;
+  /** The colours used in this room (2 players sit opposite each other). */
+  allowed?: number[];
   /** Pieces of each seat (empty for a free seat); see ludo.ts for the numbers. */
   pieces: number[][];
   turn: number;
@@ -39,6 +43,8 @@ export interface LudoState {
 /** What the people in a Ludo room see. */
 export interface LudoView {
   seats: (Seat | null)[];
+  size: number;
+  allowed: number[];
   pieces: number[][];
   turn: number;
   dice: number;
@@ -53,7 +59,8 @@ const MAX_ROOM_CHAT = 100;
 /** What a person can ask for. */
 export type ZoneAction =
   /** `side`: chess White/Black, or in tic-tac-toe X (w, starts) / O (b). */
-  | { a: 'create'; side: 'w' | 'b' | 'random' | '0' | '1' | '2' | '3'; game?: GameId }
+  /** `players`: Ludo only, 2, 3 or 4. */
+  | { a: 'create'; side: 'w' | 'b' | 'random' | '0' | '1' | '2' | '3'; game?: GameId; players?: number }
   /** Ludo: start once 2 or more players are in. */
   | { a: 'start' }
   /** Ludo: roll the dice. */
@@ -82,6 +89,8 @@ export interface RoomInfo {
   watching: number;
   /** True when a player can still join. */
   open: boolean;
+  /** Ludo: how many players the room is for. */
+  size?: number;
 }
 
 export type RoomStage = 'waiting' | 'playing' | 'over';
@@ -190,10 +199,12 @@ export class Zone {
     return this.people().map((p) => p.id);
   }
 
-  create(name: string, side: unknown, game: unknown = 'chess') {
+  create(name: string, side: unknown, game: unknown = 'chess', players: unknown = 4) {
     if (this.room) return;
     if (game === 'ludo') {
       const seat = ['0', '1', '2', '3'].includes(String(side)) ? Number(side) : randomInt(4);
+      const size = players === 2 || players === 3 ? players : 4;
+      const allowed = ludoColors(seat, size);
       const seats: (Person | null)[] = [null, null, null, null];
       seats[seat] = { id: this.owner, name };
       this.room = {
@@ -208,7 +219,7 @@ export class Zone {
         again: [],
         chat: [],
         lines: 0,
-        lu: { seats, pieces: [[], [], [], []], turn: seat, dice: 0, sixes: 0, last: 0, lastBy: seat, again: [] },
+        lu: { seats, size, allowed, pieces: [[], [], [], []], turn: seat, dice: 0, sixes: 0, last: 0, lastBy: seat, again: [] },
       };
       return;
     }
@@ -310,7 +321,8 @@ export class Zone {
         state: r.state,
         players: (r.lu ? r.lu.seats : [r.w, r.b]).filter((p): p is Person => !!p).map((p) => p.name),
         watching: r.watch.length,
-        open: r.lu ? r.state !== 'playing' && r.lu.seats.includes(null) : !r.w || !r.b,
+        open: r.lu ? r.state !== 'playing' && r.lu.seats.filter(Boolean).length < ludoSize(r.lu) : !r.w || !r.b,
+        size: r.lu ? ludoSize(r.lu) : undefined,
       }
     );
   }
@@ -438,7 +450,7 @@ export class Zone {
 
   private ludoEnter(room: Room, lu: LudoState, p: Person) {
     if (lu.seats.some((x) => x?.id === p.id)) return;
-    const free = lu.seats.indexOf(null);
+    const free = ludoAllowed(lu).find((i) => !lu.seats[i]) ?? -1;
     if (room.state === 'playing' || free < 0) {
       if (room.watch.some((x) => x.id === p.id)) return;
       room.watch.push(p);
@@ -449,8 +461,8 @@ export class Zone {
     lu.seats[free] = p;
     lu.again = [];
     this.addLine(room, `${p.name} joined as ${LUDO_NAMES[free]}.`);
-    // Four players: start right away.
-    if (room.state === 'waiting' && !lu.seats.includes(null)) this.ludoStart(room, lu);
+    // Everyone the room is for is in: start right away.
+    if (room.state === 'waiting' && lu.seats.filter(Boolean).length >= ludoSize(lu)) this.ludoStart(room, lu);
   }
 
   private ludoAct(room: Room, id: string, name: string, action: ZoneAction) {
@@ -587,6 +599,8 @@ export class Zone {
         chat: r.chat,
         ludo: {
           seats: lu.seats.map((p) => (p ? seat(p)! : null)),
+          size: ludoSize(lu),
+          allowed: ludoAllowed(lu),
           pieces: lu.pieces,
           turn: lu.turn,
           dice: lu.dice,
@@ -653,6 +667,7 @@ export function cleanInfo(x: unknown): RoomInfo | undefined {
     players: r.players.slice(0, 2).map(short),
     watching: Number(r.watching) || 0,
     open: r.open === true,
+    size: r.size === 2 || r.size === 3 || r.size === 4 ? r.size : undefined,
   };
 }
 
@@ -704,6 +719,15 @@ export function cleanView(x: unknown): RoomView | undefined {
   };
 }
 
+/** The colours of a Ludo room: 2 players sit opposite each other; 3 go on clockwise from the first. */
+export function ludoColors(first: number, size: number): number[] {
+  if (size === 2) return [first, (first + 2) % 4];
+  return Array.from({ length: size === 3 ? 3 : 4 }, (_, k) => (first + k) % 4);
+}
+/** Rooms saved before the player count existed are for 4. */
+const ludoSize = (lu: LudoState) => lu.size ?? 4;
+const ludoAllowed = (lu: LudoState) => lu.allowed ?? [0, 1, 2, 3];
+
 function cleanLudo(x: unknown): LudoView | undefined {
   const l = x as LudoView;
   if (!l || !Array.isArray(l.seats) || l.seats.length !== 4 || !Array.isArray(l.pieces) || l.pieces.length !== 4) return undefined;
@@ -712,6 +736,8 @@ function cleanLudo(x: unknown): LudoView | undefined {
   if (!int(l.turn, 0, 3) || !int(l.dice, 0, 6) || !int(l.last, 0, 6) || !int(l.lastBy, 0, 3)) return undefined;
   return {
     seats: l.seats.map((s) => (s && typeof s.id === 'string' ? { id: s.id, name: short(s.name), online: s.online === true } : null)),
+    size: l.size === 2 || l.size === 3 ? l.size : 4,
+    allowed: Array.isArray(l.allowed) && l.allowed.length ? l.allowed.filter((i) => int(i, 0, 3)) : [0, 1, 2, 3],
     pieces: l.pieces.map((list) => [...list]),
     turn: l.turn,
     dice: l.dice,

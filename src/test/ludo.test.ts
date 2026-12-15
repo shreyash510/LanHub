@@ -150,3 +150,46 @@ test('ludo: winning, and play again', () => {
   assert.equal(v.state, 'playing');
   assert.deepEqual(v.ludo!.pieces[0], [YARD, YARD, YARD, YARD]);
 });
+
+test('ludo player count: 2 sit opposite and start by themselves; 3; extra people watch', async () => {
+  const { ludoColors } = await import('../zone');
+  assert.deepEqual(ludoColors(0, 2), [0, 2]); // Red and Yellow
+  assert.deepEqual(ludoColors(1, 2), [1, 3]); // Green and Blue
+  assert.deepEqual(ludoColors(3, 3), [3, 0, 1]);
+  assert.deepEqual(ludoColors(2, 4), [2, 3, 0, 1]);
+
+  // 2 players: Asha (Red) and Bob, who gets Yellow; it starts when Bob joins.
+  const two = new Zone('owner1');
+  two.create('Asha', '0', 'ludo', 2);
+  assert.equal(two.info()!.size, 2);
+  const id2 = two.info()!.id;
+  two.act('bob', 'Bob', { a: 'join', id: id2 });
+  let v = two.view()!;
+  assert.equal(v.state, 'playing');
+  assert.deepEqual(v.ludo!.seats.map((s) => s?.name ?? null), ['Asha', null, 'Bob', null]);
+  assert.equal(v.ludo!.size, 2);
+  assert.equal(two.info()!.open, false);
+  // A third person can only watch.
+  two.act('cy', 'Cy', { a: 'join', id: id2 });
+  assert.ok(two.view()!.watchers.includes('Cy'));
+
+  // 3 players: waits until the third joins.
+  const three = new Zone('owner1');
+  three.create('Asha', '1', 'ludo', 3);
+  const id3 = three.info()!.id;
+  three.act('bob', 'Bob', { a: 'join', id: id3 });
+  assert.equal(three.view()!.state, 'waiting');
+  assert.equal(three.info()!.open, true);
+  three.act('cy', 'Cy', { a: 'join', id: id3 });
+  v = three.view()!;
+  assert.equal(v.state, 'playing');
+  assert.deepEqual(v.ludo!.seats.map((s) => s?.name ?? null), [null, 'Asha', 'Bob', 'Cy']);
+  assert.equal(cleanView(JSON.parse(JSON.stringify(v)))!.ludo!.size, 3);
+
+  // Rooms saved before the player count existed are for 4.
+  const old = new Zone('owner1');
+  old.create('Asha', '0', 'ludo');
+  delete old.save()!.lu!.size;
+  delete old.save()!.lu!.allowed;
+  assert.equal(old.info()!.size, 4);
+});

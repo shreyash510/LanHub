@@ -140,6 +140,9 @@ export const ZONE_HTML = /* html */ `
         <select id="zSide" title="Your pieces" aria-label="Your pieces">
           <option value="random">Any color</option><option value="w">White</option><option value="b">Black</option>
         </select>
+        <select id="zPlayers" class="hidden" title="How many players" aria-label="How many players">
+          <option value="2">2 players</option><option value="3">3 players</option><option value="4" selected>4 players</option>
+        </select>
         <button id="zCreate" class="secondary main">Create room</button>
       </div>
       <div class="sect" id="zRoomsTitle">Rooms</div>
@@ -193,6 +196,7 @@ export const ZONE_JS = String.raw`
     for (const [v, label] of g.sides) { const o = el('option', '', label); o.value = v; sel.appendChild(o); }
     if ([...sel.options].some((o) => o.value === was)) sel.value = was;
     sel.title = g.id === 'ttt' ? 'Your mark' : 'Your pieces';
+    $('zPlayers').classList.toggle('hidden', g.id !== 'ludo');
   }
   let zGameFilter = 'chess'; // rooms list shows this game
   /** The board shows only after "Open", "Join", "Watch" or "Create room"; the Zone always opens on the lobby. */
@@ -517,8 +521,7 @@ export const ZONE_JS = String.raw`
     const who = (i) => (L.seats[i] ? (L.seats[i].id === state.me.id ? 'You' : L.seats[i].name) + ' (' + LUDO_NAMES[i] + ')' : LUDO_NAMES[i]);
     const players = L.seats.filter(Boolean).length;
     let info = '';
-    if (r.state === 'waiting') info = players < 2 ? 'Waiting for players (2 to 4). Everyone on the network can see this room.'
-      : players + ' players are in. Start when everyone is here (up to 4).';
+    if (r.state === 'waiting') info = 'Waiting for players: ' + players + ' of ' + L.size + ' are in. The game starts by itself when all ' + L.size + ' have joined.';
     else if (r.state === 'over') info = r.result ? r.result.text : 'Game over.';
     else {
       const lastRoll = L.last ? who(L.lastBy) + ' rolled ' + L.last : '';
@@ -536,7 +539,6 @@ export const ZONE_JS = String.raw`
       const b = el('button', 'secondary' + (main ? ' main' : ''), label);
       b.onclick = fn; b.disabled = !!off || !z.online; acts.appendChild(b);
     };
-    if (r.state === 'waiting' && mine >= 0) add('Start game', () => zAct({ a: 'start' }), true, players < 2);
     if (r.state === 'playing' && mine >= 0) {
       if (L.turn === mine && !L.dice) add('\uD83C\uDFB2 Roll', () => zAct({ a: 'roll' }), true);
       add(zAsk === 'resign' ? 'Sure? Give up' : 'Give up', () => zSure('resign', { a: 'resign' }));
@@ -545,7 +547,7 @@ export const ZONE_JS = String.raw`
       const ready = L.again.includes(mine);
       add(ready ? 'Waiting for the others…' : 'Play again', () => zAct({ a: 'again' }), true, ready || players < 2);
     }
-    if (mine < 0 && r.state !== 'playing' && L.seats.includes(null)) add('Take a free place', () => zAct({ a: 'join', id: r.id }), true);
+    if (mine < 0 && r.state !== 'playing' && players < L.size) add('Take a free place', () => zAct({ a: 'join', id: r.id }), true);
   }
 
   function zSeat(box, r, c) {
@@ -611,7 +613,8 @@ export const ZONE_JS = String.raw`
       const t = el('div', 'title'); t.append(el('span', 'zgi', g.icon + '︎'), r.name);
       mid.append(
         t,
-        el('div', 'sub', (r.state === 'playing' ? r.players.join(' and ') : r.open ? 'Waiting for a player' : 'Finished') +
+        el('div', 'sub', (r.state === 'playing' ? r.players.join(' and ')
+          : r.open ? (r.size ? 'Waiting for players: ' + r.players.length + ' of ' + r.size : 'Waiting for a player') : 'Finished') +
           (r.watching ? ' · ' + r.watching + ' watching' : ''))
       );
       const b = el('button', 'secondary' + (r.open ? ' main' : ''), r.open ? 'Join' : 'Watch');
@@ -635,7 +638,8 @@ export const ZONE_JS = String.raw`
   new ResizeObserver(() => { if (zStick) $('zLines').scrollTop = $('zLines').scrollHeight; }).observe($('zLines'));
   $('zSend').onclick = zSend;
   $('zText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); zSend(); } });
-  $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value, game: $('zGame').value }); };
+  $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value, game: $('zGame').value,
+    players: $('zGame').value === 'ludo' ? Number($('zPlayers').value) : undefined }); };
   $('zGame').onchange = () => { zGameFilter = $('zGame').value; zSides(); renderZone(); };
   $('zoneBtn').onclick = () => { zShowRoom = false; vscode.postMessage({ type: 'zone', open: true }); };
   $('zBack').onclick = () => {

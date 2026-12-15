@@ -1597,7 +1597,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     }
   }
 
-  createRoom(side: string, game: GameId = 'chess') {
+  createRoom(side: string, game: GameId = 'chess', players = 4) {
     if (!this.running) return;
     if (this.inLiveGame()) {
       this.zoneNote = 'Finish or leave your game first.';
@@ -1606,7 +1606,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     }
     this.leaveCurrentRoom();
     this.zoneNote = undefined;
-    this.zone.create(this.store.me.name, side, isGame(game) ? game : 'chess');
+    this.zone.create(this.store.me.name, side, isGame(game) ? game : 'chess', players);
     for (const id of Object.keys(this.store.contacts)) this.connectTo(id);
     this.zoneChanged();
   }

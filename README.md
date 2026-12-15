@@ -64,8 +64,8 @@ Click **Zone** (before **＋ Group**). The Zone always opens on **games and room
 - **Games:** ♞ **Chess**, # **Tic-tac-toe** and ⚄ **Ludo**. Click a game to see its rooms.
 - **Tic-tac-toe:** X goes first; three in a row wins; a full board is a draw. Click an empty square to play.
   **Play again** swaps who is X. (No draw offers: a full board is already a draw.)
-- **Ludo (2 to 4 players):** pick Red, Green, Yellow or Blue. Up to 4 people join; anyone in the room clicks
-  **Start game** once 2 or more are in (it starts by itself with 4). Click **🎲 Roll**; you need a **6** to bring a
+- **Ludo (2 to 4 players):** pick your color and how many **players** (2, 3 or 4). The game starts by itself
+  when that many have joined. With 2 players you sit opposite each other (like Red and Yellow). Click **🎲 Roll**; you need a **6** to bring a
   piece out. A 6, catching someone or reaching the middle gives another roll; three 6s in a row end your turn.
   Landing on someone sends their piece home (not on ★ or start squares). You need the exact number to reach the
   middle. First with all 4 pieces home wins. Your pieces that can move are ringed: click one. No possible move:
