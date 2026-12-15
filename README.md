@@ -10,6 +10,9 @@ No server, no sign-up, no IP or code needed. Play games in the **Zone**, and sho
 3. Everyone on the same network who has LAN Chess open shows up in your list **by themselves**.
 4. Click a person to chat. Click **←** to go back to the list.
 
+The sidebar has four sections: **Chat** (your chats and groups), **People** (who is on the network),
+**Zone** (games) and **Sharing** (show your screen, or watch someone else's).
+
 The first time, Windows may ask about the firewall: allow **Private networks**, or others cannot find you.
 
 ## Chats and groups
@@ -133,7 +136,10 @@ move and resize anywhere; it stays on top of other windows and remembers where i
 - **VS Code notification** for new messages when you are not looking at that chat, with **Reply** and **Open chat**.
 - **Counts** of new messages on the LAN Chess icon, in the status bar at the bottom, and (Windows) on the VS Code
   icon in the **taskbar**, which also **flashes** when a message comes in while VS Code is in the background.
+- **Screen sharing:** a notification "X is sharing their screen with you" with **Watch**, and a count on the
+  **Sharing** section of how many screens are shared with you.
 - Settings: `lanChess.notifications` (`whenHidden`, `always`, `off`) and `lanChess.taskbar` (on/off).
+  `off` also turns off the screen sharing notification.
 
 ## ⚙ Profile & Settings
 
@@ -157,8 +163,9 @@ Off until you turn it on: **⚙ → PIN lock → Set PIN** (4 digits, typed twic
 
 - LAN Chess then locks **when VS Code starts**, when you click **🔒** at the top of the panel, and after
   **5 minutes away** from the chat (setting `lanChess.autoLockMinutes`, 0 = never by itself).
-- When locked, the panel shows only the PIN screen and the People list is hidden. Notifications say only
-  "New message in LAN Chess", without name or text. Messages still arrive and the counts still show.
+- When locked, the panel shows only the PIN screen and the People, Zone and Sharing lists are hidden. Notifications say only
+  "New message in LAN Chess", without name or text (and "Someone is sharing their screen" without the name).
+  Messages still arrive and the counts still show. You must unlock before you can watch or share a screen.
 - After 5 wrong PINs you must wait 30 seconds, then longer each time.
 - **⚙ → PIN lock** also has **Lock now**, **Change PIN** and **Remove PIN**.
 - **Forgot PIN?** on the lock screen deletes your chat messages and shared files on this computer (so nobody can
@@ -183,6 +190,8 @@ the network can push a fake update. You can also check by hand: **⚙ → Check 
 - **Where messages are kept:** only on each person's own computer, in
   `%APPDATA%\Code\User\globalStorage\turbosoft.vscode-chess\` (`store.json` for chats, `files` / `media`
   for shared files and images). It is a plain file, not encrypted.
+- **Screen sharing on the network:** the picture uses other ports picked by Windows each time. If watching does not
+  start, allow LAN Chess's window (Electron) on **Private networks** in the Windows firewall on the sharer's computer.
 - **Hide it:** `Ctrl+B` hides the sidebar; right-click the LAN Chess icon → **Hide** removes the icon.
   Messages, notifications and counts keep working.
 
@@ -218,5 +227,5 @@ After that, new versions come through **Updates from a colleague**.
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.
-- `src/extension.ts`: connects everything: notifications, menus, file dialogs, settings, updates.
+- `src/extension.ts`: connects everything: notifications, menus, file dialogs, settings, updates, sharing.
 - `scripts/sign.js`: signs a build and puts it in this computer's update folder.
