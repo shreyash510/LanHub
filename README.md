@@ -1,7 +1,7 @@
 # LAN Chess (VS Code extension)
 
 Chat with people and groups on the same Wi-Fi or office network, right inside VS Code, like WhatsApp.
-No server, no sign-up, no IP or code needed. (A chess game comes later.)
+No server, no sign-up, no IP or code needed. Play chess in the **Zone**.
 
 ## Getting started
 
@@ -56,6 +56,22 @@ Hover a message and click **⋮**:
 Hover a message and click **☺**, then pick 👍 ❤️ 😂 😮 😢 🙏. Reactions show under the message for everyone
 (hover to see who). One reaction per person: pick another to change it, the same one again to take it away.
 You get a notification when someone reacts to your message.
+
+## Zone (chess)
+
+Click **Zone** (before **＋ Group**).
+
+- **Create a room:** choose your color and click **Create a room**. Everyone on the network sees it in their Zone.
+- **Join:** the first person to click **Join** plays against you. After that, others can **Watch**.
+- **Play:** click a piece, then one of the marked squares (or drag it). Only correct moves are possible.
+- **Look:** uses your VS Code theme in quiet greys, with no colors of its own. Dots mark where a piece can go, a ring marks a piece you can take.
+- **Room chat:** the messages under the board are only for the people in that room, and are not kept in your chats.
+- **Offer draw**, **Give up** and **Play again** are under the board. Playing again swaps the colors.
+- **Ctrl+Alt+Z** opens the Zone, and hides it again at once. The panel always opens on your chats, never on the board.
+- **Quiet:** no pop-ups. A small dot on **Zone** (and the count on the icon) tells you about a new room, a message or your turn.
+- **Lost connection:** the game waits. Someone who is away for 5 minutes is taken out of the room.
+- The room runs on the computer of the person who created it. When that person leaves, the room closes for everyone.
+- Everyone who wants to play needs a version with the Zone. Older versions can still chat.
 
 ## Files and images
 
@@ -130,6 +146,8 @@ After that, new versions come through **Updates from a colleague**.
 - `src/node.ts`: the network part. Finds people (UDP broadcast), talks to them (TCP, one JSON message per line),
   keeps an outbox with delivery confirmations, groups, reactions, edit/delete, seen, files, images and updates,
   and saves everything in `store.json`. No VS Code code inside, so it is tested with plain Node.
+- `src/chess.ts`: the rules of chess.
+- `src/zone.ts`: a Zone room (seats, moves, draw, room chat). `src/zoneUi.ts`: its screen in the panel.
 - `src/chatView.ts`: the panel (chats list, chat, new group, menus, paste).
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.

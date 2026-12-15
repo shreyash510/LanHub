@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import { randomBytes } from 'crypto';
 import { ChatSummary, MAX_NAME, MAX_TEXT, Msg } from './node';
+import { ZoneAction, ZoneState } from './zone';
+import { ZONE_CSS, ZONE_HTML, ZONE_JS } from './zoneUi';
 
 /** Everything the panel shows. Sent again whenever something changes. */
 export interface ViewState {
@@ -16,6 +18,8 @@ export interface ViewState {
     /** Names of people who reacted. */
     names: Record<string, string>;
   };
+  /** `open`: the Zone screen is showing. `dot`: something new there. */
+  zone: ZoneState & { open: boolean; dot: boolean };
 }
 
 type FromView =
@@ -36,7 +40,9 @@ type FromView =
   | { type: 'edit'; mid: string; text: string }
   | { type: 'remove'; mid: string }
   | { type: 'copy'; mid: string }
-  | { type: 'info'; mid: string };
+  | { type: 'info'; mid: string }
+  | { type: 'zone'; open: boolean }
+  | { type: 'zoneAct'; act: ZoneAction };
 
 export interface ChatViewDeps {
   getState: () => ViewState;
@@ -58,6 +64,11 @@ export interface ChatViewDeps {
   remove: (mid: string) => void;
   copy: (mid: string) => void;
   info: (mid: string) => void;
+  /** Show or close the Zone screen. */
+  showZone: (open: boolean) => void;
+  zoneAct: (act: ZoneAction) => void;
+  /** The panel was hidden. */
+  onHidden: () => void;
   /** The panel became visible (or VS Code got focus while it is visible). */
   onSeen: () => void;
 }
@@ -80,6 +91,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     view.webview.onDidReceiveMessage((m: FromView) => this.onMessage(m));
     view.onDidChangeVisibility(() => {
       if (view.visible) this.deps.onSeen();
+      else this.deps.onHidden();
     });
     view.onDidDispose(() => (this.view = undefined));
   }
@@ -154,6 +166,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         break;
       case 'info':
         this.deps.info(String(m.mid));
+        break;
+      case 'zone':
+        this.deps.showZone(m.open === true);
+        break;
+      case 'zoneAct':
+        if (m.act && typeof m.act === 'object') this.deps.zoneAct(m.act);
         break;
       case 'getImage':
         void this.deps.getImage(String(m.mid)).then((img) => {
@@ -332,7 +350,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   .pick label { display: flex; align-items: center; gap: 9px; padding: 6px 8px; cursor: pointer; }
   .pick label:hover { background: var(--vscode-list-hoverBackground); }
   .pick input { width: auto; }
-</style>
+${ZONE_CSS}</style>
 </head>
 <body>
   <div id="error" class="error hidden"></div>
@@ -341,6 +359,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   <section id="list">
     <div class="top">
       <b class="grow">Chats</b>
+      <button id="zoneBtn" class="secondary" title="Open the Zone">Zone<span id="zoneDot" class="hidden"></span></button>
       <button id="newGroupBtn" class="secondary" title="Create a group">＋ Group</button>
       <button id="addIpBtn" class="icon" title="Add a person by IP address">⌁</button>
     </div>
@@ -383,7 +402,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <button id="ngCreate" disabled>Create group</button>
     </div>
   </section>
-
+${ZONE_HTML}
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
@@ -438,7 +457,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
   function show(s) {
     screen = s;
-    for (const id of ['list', 'chat', 'newGroup']) $(id).classList.toggle('hidden', id !== s);
+    for (const id of ['list', 'chat', 'newGroup', 'zone']) $(id).classList.toggle('hidden', id !== s);
   }
 
   // ── Chats list ──
@@ -711,6 +730,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!state) return;
     $('error').textContent = state.error || '';
     $('error').classList.toggle('hidden', !state.error);
+    $('zoneDot').classList.toggle('hidden', !state.zone.dot);
+    if (state.zone.open) { if (screen !== 'zone') show('zone'); renderZone(); return; }
     if (screen === 'newGroup') { renderNewGroup(); return; }
     if (state.open) {
       const changedChat = openKey !== state.open.summary.key;
@@ -851,6 +872,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     else if (m.type === 'newGroup') openNewGroup();
     else if (m.type === 'image') { images.set(m.fid, m.url); if (screen === 'chat') renderChat(); }
   });
+${ZONE_JS}
   vscode.postMessage({ type: 'ready' });
 </script>
 </body>

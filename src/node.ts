@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 import { EventEmitter } from 'events';
+import { cleanInfo, cleanView, Room, RoomInfo, RoomView, Zone, ZoneAction, ZoneState } from './zone';
 
 /**
  * WhatsApp-style chat between computers on the same network, with no server.
@@ -21,6 +22,10 @@ import { EventEmitter } from 'events';
  *    is sent by the sender to each member.
  *  - Files stay on the sender's computer. Others ask the sender for a file
  *    when they click Save.
+ *
+ *  - Zone: a room runs on the computer of the person who created it (see
+ *    zone.ts). That computer tells everyone about the room, and sends the full
+ *    room to the people inside after every change.
  *
  * Everything (contacts, groups, chats, outbox) is kept in store.json in
  * `dataDir`, so it survives restarts. This file has no VS Code code, so it can
@@ -47,6 +52,8 @@ export const timing = {
   pingEveryMs: 15_000,
   deadAfterMs: 45_000,
   connectTimeoutMs: 6_000,
+  /** Someone who lost the connection keeps their place in a room this long. */
+  roomAwayMs: 5 * 60_000,
 };
 
 // ───────────────────────────── Types ─────────────────────────────
@@ -181,6 +188,10 @@ type Wire =
   | { t: 'fdata'; req: string; data: string }
   | { t: 'fdone'; req: string }
   | { t: 'ferr'; req: string; reason: string }
+  // Zone (older versions ignore these)
+  | { t: 'zroom'; room: RoomInfo | null }
+  | { t: 'zview'; room: RoomView | null }
+  | { t: 'zact'; act: ZoneAction }
   | { t: 'ping' };
 
 type Announce = { t: 'here' | 'gone'; p: string; id: string; name: string; port: number; v?: string; u?: string };
@@ -193,6 +204,8 @@ interface Store {
   /** seenUpTo: the newest message from others that I said I have seen. */
   chats: Record<string, { msgs: Msg[]; unread: number; seenUpTo?: number }>;
   outbox: Record<string, Item[]>;
+  /** The room I own in the Zone. */
+  room?: Room;
 }
 
 interface Conn {
@@ -420,6 +433,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.discoveryPort = opts.discoveryPort === undefined ? DEFAULT_PORT + 1 : opts.discoveryPort;
     this.store = this.load();
     this.store.me.name = cleanName(opts.name, 'Me');
+    this.zone = new Zone(this.store.me.id, this.store.room);
   }
 
   get me() {
@@ -618,6 +632,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     const now = Date.now();
     for (const [id, items] of Object.entries(this.store.outbox)) if (items.length) this.connectTo(id);
     if (this.imageQueue.size) this.fetchImages();
+    this.zoneTick();
     for (const c of this.conns.values()) {
       if (now - c.lastHeard > timing.deadAfterMs) c.socket.destroy();
       else if (now - c.lastHeard > timing.pingEveryMs / 2) write(c.socket, { t: 'ping' });
@@ -658,6 +673,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       }
       if (conn.id && this.conns.get(conn.id) === conn) {
         this.conns.delete(conn.id);
+        this.zoneLost(conn.id);
         this.emit('changed');
       }
     });
@@ -718,6 +734,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       if (port) this.seen(msg.id, msg.name, plainIp(conn.socket.remoteAddress), port, msg.v, msg.u);
       conn.onReady?.(msg.id);
       this.flush(msg.id);
+      this.zoneHello(conn, msg.id);
       this.emit('changed');
       return;
     }
@@ -739,6 +756,11 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         break;
       case 'fget':
         void this.serveFile(conn, String(msg.req).slice(0, 40), String(msg.fid));
+        break;
+      case 'zroom':
+      case 'zview':
+      case 'zact':
+        this.onZone(conn, peer, msg);
         break;
       case 'uget':
         void this.serveUpdate(conn, String(msg.req).slice(0, 40));
@@ -1409,6 +1431,162 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         .catch(() => undefined) // try again later
         .finally(() => this.imageBusy.delete(file.fid));
     }
+  }
+
+  // ── Zone ──
+
+  /** My own room, if I created one. */
+  private readonly zone: Zone;
+  /** People who got the full room last time (to tell them when they are out). */
+  private roomGuests = new Set<string>();
+  /** Rooms of others, by owner. */
+  private otherRooms = new Map<string, RoomInfo>();
+  /** The room of someone else that I am in. */
+  private joined?: { owner: string; room: RoomView; online: boolean };
+  /** Rooms I left while the owner could not be reached. */
+  private leftRooms = new Set<string>();
+  private zoneNote?: string;
+
+  zoneState(): ZoneState {
+    const mine = this.zone.info();
+    return {
+      rooms: [
+        ...(mine ? [{ ...mine, owner: this.store.me.id }] : []),
+        ...[...this.otherRooms].map(([owner, r]) => ({ ...r, owner })),
+      ],
+      room: this.zone.view() ?? this.joined?.room,
+      online: this.joined ? this.joined.online : true,
+      note: this.zoneNote,
+    };
+  }
+
+  /** Open a room. Everyone on the network sees it. */
+  createRoom(side: 'w' | 'b' | 'random') {
+    if (!this.running || this.joined || this.zone.info()) return;
+    this.zoneNote = undefined;
+    this.zone.create(this.store.me.name, side);
+    for (const id of Object.keys(this.store.contacts)) this.connectTo(id);
+    this.zoneChanged();
+  }
+
+  /** Do something in the Zone: join, move, say, leave... */
+  async zoneAct(act: ZoneAction): Promise<void> {
+    if (!this.running) return;
+    this.zoneNote = undefined;
+    if (this.zone.info()) {
+      this.zone.act(this.store.me.id, this.store.me.name, act);
+      this.zoneChanged();
+      return;
+    }
+    if (this.joined) {
+      const { owner, room } = this.joined;
+      const conn = this.conns.get(owner);
+      if (act.a === 'leave') {
+        this.joined = undefined;
+        this.leftRooms.add(room.id);
+      }
+      if (conn) write(conn.socket, { t: 'zact', act });
+      this.emit('changed');
+      return;
+    }
+    if (act.a !== 'join') return;
+    const owner = [...this.otherRooms].find(([, r]) => r.id === act.id)?.[0];
+    if (!owner) return;
+    try {
+      const conn = await this.connection(owner);
+      this.leftRooms.delete(act.id);
+      write(conn.socket, { t: 'zact', act });
+    } catch (e) {
+      this.zoneNote = (e as Error).message;
+      this.emit('changed');
+    }
+  }
+
+  /** My room changed: tell everyone about it, and the people inside everything. */
+  private zoneChanged() {
+    this.store.room = this.zone.save();
+    const room = this.zone.view() ?? null;
+    const inside = new Set(this.zone.members());
+    for (const id of new Set([...this.roomGuests, ...inside])) {
+      const conn = this.conns.get(id);
+      if (conn) write(conn.socket, { t: 'zview', room: inside.has(id) ? room : null });
+    }
+    this.roomGuests = inside;
+    const info = this.zone.info() ?? null;
+    for (const conn of this.conns.values()) write(conn.socket, { t: 'zroom', room: info });
+    this.changed();
+  }
+
+  /** Connected to someone: tell them about my room. */
+  private zoneHello(conn: Conn, id: string) {
+    const info = this.zone.info();
+    if (this.zone.members().includes(id)) {
+      this.zone.back(id, this.nameOf(id));
+      this.zoneChanged();
+    } else if (info) write(conn.socket, { t: 'zroom', room: info });
+    else if (this.joined?.owner === id) {
+      // Their room may be gone by now; the owner answers with the room or "closed".
+      write(conn.socket, { t: 'zact', act: { a: 'here', id: this.joined.room.id } });
+    }
+  }
+
+  /** The connection to someone is gone. */
+  private zoneLost(id: string) {
+    this.otherRooms.delete(id);
+    if (this.joined?.owner === id) this.joined.online = false;
+    if (this.running && this.zone.members().includes(id)) {
+      this.zone.lost(id);
+      this.zoneChanged();
+    }
+  }
+
+  private zoneTick() {
+    // While I have a room, stay connected to everyone online so they see it.
+    if (this.zone.info()) {
+      for (const id of Object.keys(this.store.contacts)) if (this.isOnline(id)) this.connectTo(id);
+      for (const id of this.zone.members()) this.connectTo(id);
+      if (this.zone.sweep(timing.roomAwayMs)) this.zoneChanged();
+    }
+    if (this.joined && !this.joined.online) this.connectTo(this.joined.owner);
+  }
+
+  private onZone(conn: Conn, peer: string, msg: Extract<Wire, { t: 'zroom' | 'zview' | 'zact' }>) {
+    if (msg.t === 'zact') {
+      const act = msg.act;
+      if (!act || typeof act !== 'object') return;
+      const known = (act.a === 'join' || act.a === 'here') && act.id === this.zone.info()?.id;
+      if (act.a === 'here') {
+        const inside = known && this.zone.members().includes(peer);
+        write(conn.socket, { t: 'zview', room: (inside && this.zone.view()) || null });
+        return;
+      }
+      if (act.a === 'join' && !known) {
+        write(conn.socket, { t: 'zview', room: null });
+        return;
+      }
+      this.zone.act(peer, this.nameOf(peer), act);
+      this.zoneChanged();
+      return;
+    }
+    if (msg.t === 'zroom') {
+      const info = cleanInfo(msg.room);
+      if (info) this.otherRooms.set(peer, info);
+      else this.otherRooms.delete(peer);
+    } else {
+      const room = cleanView(msg.room);
+      if (!room) {
+        if (this.joined?.owner === peer) {
+          this.joined = undefined;
+          this.zoneNote = 'The room was closed.';
+        }
+      } else if (this.leftRooms.has(room.id) || this.zone.info() || (this.joined && this.joined.owner !== peer)) {
+        // I left this room, or I am in another one.
+        write(conn.socket, { t: 'zact', act: { a: 'leave' } });
+      } else {
+        this.joined = { owner: peer, room, online: true };
+      }
+    }
+    this.emit('changed');
   }
 
   // ── Groups ──

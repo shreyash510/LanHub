@@ -38,6 +38,10 @@ export async function activate(context: vscode.ExtensionContext) {
   /** The chat open in the panel (undefined = the chats list). */
   let openKey: string | undefined;
   let startError: string | undefined;
+  /** The Zone screen is showing (the chats always show first). */
+  let zoneOpen = false;
+  /** Something new in the Zone: my turn, a new room, a message. Only ever shown as a dot or a count. */
+  let zoneDot = false;
 
   // ── Panel, People list, status bar ──
   const viewState = (): ViewState => {
@@ -58,6 +62,7 @@ export async function activate(context: vscode.ExtensionContext) {
       error: startError,
       chats: chat.chats(),
       open: openState,
+      zone: { ...chat.zoneState(), open: zoneOpen, dot: zoneDot },
     };
   };
 
@@ -152,19 +157,50 @@ export async function activate(context: vscode.ExtensionContext) {
   const taskbarOn = () => config().get<boolean>('taskbar', true);
 
   /** Is the open chat in front of the user right now? */
-  const looking = () => !!openKey && view.isVisible() && vscode.window.state.focused;
+  const looking = () => !!openKey && !zoneOpen && view.isVisible() && vscode.window.state.focused;
+
+  // ── Zone: quiet on purpose, no notifications ──
+  let zoneWas: string | undefined;
+  const checkZone = () => {
+    const z = chat.zoneState();
+    const me = chat.me.id;
+    const r = z.room;
+    const line = r?.chat[r.chat.length - 1];
+    const now = JSON.stringify(
+      r
+        ? [r.id, r.state, r.moves.length, r.drawBy, line?.n]
+        : z.rooms.filter((x) => x.open).map((x) => x.id).sort()
+    );
+    if (now !== zoneWas) {
+      zoneWas = now;
+      if (r) {
+        const myTurn = r.state === 'playing' && r[r.turn]?.id === me;
+        const drawOffer = !!r.drawBy && r[r.drawBy]?.id !== me && (r.w?.id === me || r.b?.id === me);
+        if (myTurn || drawOffer || (!!line && line.from !== me)) zoneDot = true;
+      } else {
+        zoneDot = now !== '[]';
+      }
+    }
+    if (zoneOpen && view.isVisible() && vscode.window.state.focused) zoneDot = false;
+  };
+  const showZone = (open: boolean) => {
+    zoneOpen = open;
+    update();
+  };
 
   let updateTimer: NodeJS.Timeout | undefined;
   const update = () => {
     clearTimeout(updateTimer);
     updateTimer = setTimeout(() => {
       if (looking() && openKey) chat.markRead(openKey);
+      checkZone();
       view.update();
       const list = chat.contacts();
       people.setPeople(list);
-      const unread = chat.unreadTotal();
+      const messages = chat.unreadTotal();
+      taskbar.badge(taskbarOn() ? messages : 0);
+      const unread = messages + (zoneDot ? 1 : 0);
       people.setUnread(unread);
-      taskbar.badge(taskbarOn() ? unread : 0);
       const online = list.filter((p) => p.online).length;
       status.text = `$(comment-discussion) ${online}` + (unread ? ` · ${unread} new` : '');
       status.tooltip = `LAN Chess: ${online} online${unread ? `, ${unread} new message${unread === 1 ? '' : 's'}` : ''}. Click to open.`;
@@ -175,6 +211,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const openChat = (key: string) => {
     if (!chat.summary(key)) return;
     openKey = key;
+    zoneOpen = false;
     chat.markRead(key);
     view.reveal();
     update();
@@ -416,6 +453,15 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     },
     info: (mid) => void showInfo(mid),
+    showZone,
+    zoneAct: (act) => {
+      if (act.a === 'create') chat.createRoom(act.side);
+      else void chat.zoneAct(act);
+    },
+    // Next time the panel opens, it shows the chats, never the board.
+    onHidden: () => {
+      zoneOpen = false;
+    },
     openImage,
     sendData: (name, data) => void sendData(name, data),
     getImage: async (mid) => imageData(mid).catch(() => undefined),
@@ -512,7 +558,13 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, view),
     vscode.commands.registerCommand('lanChess.open', () => view.reveal()),
     vscode.commands.registerCommand('lanChess.openChat', (key: string) => openChat(key)),
+    vscode.commands.registerCommand('lanChess.zone', () => {
+      if (zoneOpen && view.isVisible()) return showZone(false);
+      showZone(true);
+      view.reveal();
+    }),
     vscode.commands.registerCommand('lanChess.newGroup', () => {
+      showZone(false);
       view.reveal();
       setTimeout(() => view.showNewGroup(), 200);
     }),

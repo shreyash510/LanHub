@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -55,6 +55,11 @@
         "category": "LAN Chess"
       },
       {
+        "command": "lanChess.zone",
+        "title": "Open or Close Zone",
+        "category": "LAN Chess"
+      },
+      {
         "command": "lanChess.openChat",
         "title": "Open a Chat",
         "category": "LAN Chess"
@@ -86,6 +91,13 @@
         "command": "lanChess.checkUpdates",
         "title": "Check for Updates (from colleagues)",
         "category": "LAN Chess"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "lanChess.zone",
+        "key": "ctrl+alt+z",
+        "mac": "cmd+alt+z"
       }
     ],
     "menus": {

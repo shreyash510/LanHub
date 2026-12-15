@@ -1,0 +1,325 @@
+/**
+ * The Zone screen of the panel: rooms list, board, and the room's own chat.
+ * These parts are put into the page made by chatView.ts and use its helpers
+ * ($, el, state, vscode). Text from others is only ever set as plain text.
+ */
+
+// Looks like the rest of VS Code: every shade is made from the theme's own text
+// and background colors, so it fits any theme and has no colors of its own.
+export const ZONE_CSS = /* css */ `
+  #zone { --ink: var(--vscode-foreground); --paper: var(--vscode-sideBar-background);
+          --line: var(--vscode-widget-border, color-mix(in srgb, var(--ink) 20%, transparent));
+          --sqLight: color-mix(in srgb, var(--ink) 46%, var(--paper)); --sqDark: color-mix(in srgb, var(--ink) 30%, var(--paper));
+          --white: color-mix(in srgb, var(--ink) 80%, #fff); --black: var(--paper);
+          overflow-y: auto; scrollbar-width: none; }
+  .vscode-light #zone, .vscode-high-contrast-light #zone {
+          --sqLight: color-mix(in srgb, var(--ink) 18%, var(--paper)); --sqDark: color-mix(in srgb, var(--ink) 36%, var(--paper));
+          --white: var(--paper); --black: var(--ink); }
+  #zone button.main { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent); }
+  #zoneBtn { position: relative; }
+  #zoneDot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-foreground); }
+  .znote { margin: 8px 10px 0; padding: 6px 9px; border-radius: 3px; font-size: 12px; background: var(--vscode-editorWidget-background);
+           border: 1px solid var(--line); }
+  .znew { display: flex; gap: 6px; padding: 10px 12px 6px; }
+  .znew button { flex: 1; }
+  .znew select { font: inherit; padding: 4px; border-radius: 3px; color: var(--vscode-dropdown-foreground);
+                 background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, transparent); }
+  .zrow { display: flex; align-items: center; gap: 10px; padding: 7px 12px; }
+  .zrow .mid { flex: 1; min-width: 0; }
+  .zrow .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .zrow .sub { font-size: 12px; opacity: .75; }
+  #zRoom { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 6px 10px 0; }
+  .zseat { display: flex; align-items: center; gap: 6px; padding: 4px 1px; min-height: 18px; flex: none; }
+  .zseat .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .zseat .tag { font-size: 11px; opacity: .7; flex: none; }
+  .zseat .turn { margin-left: auto; font-size: 11px; font-weight: 600; flex: none; }
+  .zpip { flex: none; width: 10px; height: 10px; border-radius: 50%; box-sizing: border-box;
+          border: 1px solid color-mix(in srgb, var(--ink) 60%, var(--paper)); }
+  .zpip.w { background: var(--white); } .zpip.b { background: var(--black); }
+  #zBoard { flex: none; align-self: center; width: min(100%, max(200px, calc(100vh - 290px))); aspect-ratio: 1;
+            display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
+            border-radius: 3px; overflow: hidden; container-type: inline-size; user-select: none; }
+  #zBoard button, #zBoard button:hover { position: relative; padding: 0; margin: 0; border-radius: 0; min-width: 0; min-height: 0; overflow: hidden;
+            background: var(--sqLight); cursor: default; display: flex; align-items: center; justify-content: center; }
+  #zBoard button.dark, #zBoard button.dark:hover { background: var(--sqDark); }
+  #zBoard button.can { cursor: pointer; }
+  #zBoard button.last { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 70%, transparent); }
+  #zBoard button.check { box-shadow: inset 0 0 0 2px var(--paper), inset 0 0 0 4px var(--ink); }
+  #zBoard button.sel { box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 100px color-mix(in srgb, var(--ink) 22%, transparent); }
+  #zBoard button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  #zBoard button.to::after { content: ''; position: absolute; width: 26%; height: 26%; border-radius: 50%; background: var(--ink); opacity: .75; }
+  #zBoard button.to.full::after { width: 92%; height: 92%; background: none; border: 2px solid var(--ink); box-sizing: border-box; }
+  .zp { font-family: 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', sans-serif; font-size: 10cqw; line-height: 1; pointer-events: none; }
+  .zp.w { color: var(--white); text-shadow: 0 0 1px var(--black), 0 0 1px var(--black), 0 0 2px var(--black); }
+  .zp.b { color: var(--black); text-shadow: 0 0 1px color-mix(in srgb, var(--white) 55%, transparent); }
+  #zPromo { display: flex; align-items: center; gap: 6px; padding: 6px 0 0; font-size: 12px; }
+  #zPromo button { padding: 2px 9px; font-size: 17px; line-height: 1.2; }
+  #zMoves { flex: none; font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; direction: rtl; text-align: left; padding: 2px 0; }
+  #zInfo { flex: none; font-size: 12px; padding: 2px 0 4px; }
+  #zInfo:empty { display: none; }
+  #zActs { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; }
+  #zActs button { padding: 3px 9px; font-size: 12px; }
+  #zLines { flex: 1; min-height: 64px; overflow-y: auto; scrollbar-width: none; padding: 6px 0; font-size: 12.5px; line-height: 1.45;
+            border-top: 1px solid var(--line); }
+  .zl { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  .zl.sys { opacity: .65; font-size: 11.5px; }
+  #zSay { flex: none; display: flex; gap: 6px; padding: 4px 0 10px; }
+  #zSay button { padding: 4px 11px; }
+`;
+
+export const ZONE_HTML = /* html */ `
+  <section id="zone" class="hidden">
+    <div class="chead">
+      <button id="zBack" class="icon" title="Back to chats">←</button>
+      <div class="mid"><div id="zTitle" class="title">Zone</div><div id="zSub" class="sub"></div></div>
+      <button id="zLeave" class="secondary small hidden">Leave</button>
+    </div>
+    <div id="zNote" class="znote hidden"></div>
+    <div id="zLobby">
+      <div class="znew">
+        <button id="zCreate" class="secondary main">Create a room</button>
+        <select id="zSide" title="Your pieces" aria-label="Your pieces">
+          <option value="random">Any color</option><option value="w">White</option><option value="b">Black</option>
+        </select>
+      </div>
+      <div class="sect">Rooms</div>
+      <div id="zRows"></div>
+    </div>
+    <div id="zRoom" class="hidden">
+      <div id="zTop" class="zseat"></div>
+      <div id="zBoard"></div>
+      <div id="zPromo" class="hidden"></div>
+      <div id="zBottom" class="zseat"></div>
+      <div id="zMoves"></div>
+      <div id="zInfo" role="status"></div>
+      <div id="zActs"></div>
+      <div id="zLines"></div>
+      <div id="zSay">
+        <input id="zText" maxlength="500" placeholder="Message to this room">
+        <button id="zSend" class="secondary">Send</button>
+      </div>
+    </div>
+  </section>
+`;
+
+export const ZONE_JS = String.raw`
+  // ── Zone ──
+  const PIECE = { k: '\u265A', q: '\u265B', r: '\u265C', b: '\u265D', n: '\u265E', p: '\u265F' };
+  const PIECE_NAME = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+  let zSel = -1;          // the square I picked
+  let zPromo = null;      // { from, to } while choosing what a pawn becomes
+  let zAsk = '';          // 'leave' or 'resign' after the first click
+  let zAskTimer;
+  let zSeen = '';         // room + number of moves on screen
+  let zLastLine = '';
+  let zStick = true;      // keep the room chat at the newest message
+  const zAct = (act) => vscode.postMessage({ type: 'zoneAct', act });
+  const zColor = (r) => (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
+  const zSquareName = (i) => 'abcdefgh'[i % 8] + (8 - (i >> 3));
+
+  // The 64 squares are made once, so dragging a piece is never interrupted.
+  const zCells = [];
+  for (let n = 0; n < 64; n++) {
+    const b = el('button');
+    b.onclick = () => zClick(zAt(n));
+    b.ondragstart = (e) => {
+      const sq = zAt(n);
+      if (!zFrom(sq).length) { e.preventDefault(); return; }
+      zSel = sq; zPromo = null;
+      e.dataTransfer.setData('text/plain', '');
+      e.dataTransfer.effectAllowed = 'move';
+      setTimeout(renderZone, 0);
+    };
+    b.ondragover = (e) => { if (zSel >= 0) e.preventDefault(); };
+    b.ondrop = (e) => { e.preventDefault(); zTry(zAt(n)); };
+    zCells.push(b); $('zBoard').appendChild(b);
+  }
+  /** Black sees the board from the other side. */
+  function zAt(n) { const r = state.zone.room; return r && zColor(r) === 'b' ? 63 - n : n; }
+  function zFrom(sq) {
+    const z = state.zone, r = z.room;
+    if (!r || !z.online || r.state !== 'playing' || zColor(r) !== r.turn) return [];
+    return r.legal.filter((m) => m.from === sq);
+  }
+  function zTry(to) {
+    const ms = zFrom(zSel).filter((m) => m.to === to);
+    if (!ms.length) return false;
+    if (ms.length > 1) { zPromo = { from: zSel, to }; renderZone(); return true; }
+    zMove(ms[0]);
+    return true;
+  }
+  function zMove(m) {
+    zAct({ a: 'move', from: m.from, to: m.to, promo: m.promo, n: state.zone.room.moves.length });
+    zSel = -1; zPromo = null; renderZone();
+  }
+  function zClick(sq) {
+    if (zSel >= 0 && zTry(sq)) return;
+    zPromo = null;
+    zSel = sq !== zSel && zFrom(sq).length ? sq : -1;
+    renderZone();
+  }
+  /** Leave and Give up need a second click. */
+  function zSure(what, act) {
+    clearTimeout(zAskTimer);
+    if (zAsk === what) { zAsk = ''; zAct(act); return; }
+    zAsk = what;
+    zAskTimer = setTimeout(() => { zAsk = ''; if (screen === 'zone') renderZone(); }, 4000);
+    renderZone();
+  }
+
+  function renderZone() {
+    const z = state.zone, r = z.room;
+    $('zNote').textContent = r && !z.online ? 'Connection lost. Waiting for the person who created this room…' : z.note || '';
+    $('zNote').classList.toggle('hidden', !$('zNote').textContent);
+    $('zLobby').classList.toggle('hidden', !!r);
+    $('zRoom').classList.toggle('hidden', !r);
+    $('zLeave').classList.toggle('hidden', !r);
+    if (!r) {
+      zSeen = ''; zLastLine = ''; zSel = -1; zPromo = null; zAsk = '';
+      $('zTitle').textContent = 'Zone'; $('zSub').textContent = '';
+      $('zCreate').disabled = !!state.error;
+      renderRooms(z.rooms);
+      return;
+    }
+
+    const me = zColor(r);
+    const seen = r.id + ':' + r.moves.length + ':' + r.state;
+    if (seen !== zSeen) { zSeen = seen; zSel = -1; zPromo = null; zAsk = ''; }
+    $('zTitle').textContent = r.name;
+    $('zSub').textContent = (me ? '' : 'You are watching') +
+      (r.watchers.length ? (me ? '' : ' · ') + 'Watching: ' + r.watchers.join(', ') : '');
+    $('zLeave').textContent = zAsk === 'leave' ? 'Sure? Leave' : 'Leave';
+
+    zSeat($('zTop'), r, me === 'b' ? 'w' : 'b');
+    zSeat($('zBottom'), r, me === 'b' ? 'b' : 'w');
+
+    // Board
+    const targets = new Set(zFrom(zSel).map((m) => m.to));
+    zCells.forEach((cell, n) => {
+      const sq = zAt(n), p = r.board[sq], kind = p.toLowerCase(), color = p === kind ? 'b' : 'w';
+      const movable = zFrom(sq).length > 0;
+      let cls = ((sq >> 3) + sq) % 2 ? 'dark' : '';
+      if (r.last && r.last.includes(sq)) cls += ' last';
+      if (r.check && kind === 'k' && color === r.turn) cls += ' check';
+      if (sq === zSel) cls += ' sel';
+      if (targets.has(sq)) cls += ' to' + (p === '.' ? '' : ' full');
+      if (movable || targets.has(sq)) cls += ' can';
+      cell.className = cls;
+      cell.draggable = movable;
+      cell.setAttribute('aria-label', zSquareName(sq) + (p === '.' ? '' : (color === 'w' ? ' white ' : ' black ') + PIECE_NAME[kind]));
+      const want = p === '.' ? '' : p;
+      if ((cell.dataset.p || '') !== want) {
+        cell.dataset.p = want; cell.textContent = '';
+        if (want) cell.appendChild(el('span', 'zp ' + color, PIECE[kind] + '\uFE0E'));
+      }
+    });
+
+    // A pawn reached the end: choose the new piece.
+    $('zPromo').classList.toggle('hidden', !zPromo); $('zPromo').textContent = '';
+    if (zPromo) {
+      $('zPromo').appendChild(el('span', '', 'Change pawn to:'));
+      for (const k of ['q', 'r', 'b', 'n']) {
+        const b = el('button', 'secondary', PIECE[k] + '\uFE0E');
+        b.title = PIECE_NAME[k]; b.setAttribute('aria-label', PIECE_NAME[k]);
+        const m = { ...zPromo, promo: k };
+        b.onclick = () => zMove(m);
+        $('zPromo').appendChild(b);
+      }
+    }
+
+    // Moves: one line, the newest is always in view.
+    const list = r.moves.map((m, i) => (i % 2 ? m : i / 2 + 1 + '. ' + m)).join(' ');
+    $('zMoves').textContent = list ? '‎' + list + '‎' : '';
+
+    // What is going on, and the buttons.
+    const acts = $('zActs'); acts.textContent = '';
+    const add = (label, fn, main, off) => {
+      const b = el('button', 'secondary' + (main ? ' main' : ''), label);
+      b.onclick = fn; b.disabled = !!off || !z.online; acts.appendChild(b);
+    };
+    let info = '';
+    if (r.state === 'waiting') info = 'Waiting for someone to join. Everyone on the network can see this room.';
+    else if (r.state === 'over' && r.result) info = r.result.text;
+    else if (r.drawBy && me) info = r.drawBy === me ? 'You offered a draw.' : r[r.drawBy].name + ' offers a draw.';
+    if ($('zInfo').textContent !== info) $('zInfo').textContent = info;
+    if (me && r.state === 'playing') {
+      if (r.drawBy && r.drawBy !== me) {
+        add('Accept draw', () => zAct({ a: 'draw' }), true);
+        add('No', () => zAct({ a: 'nodraw' }));
+      } else add('Offer draw', () => zAct({ a: 'draw' }), false, r.drawBy === me);
+      add(zAsk === 'resign' ? 'Sure? Give up' : 'Give up', () => zSure('resign', { a: 'resign' }));
+    }
+    if (me && r.state === 'over' && r.w && r.b) {
+      const ready = r.again.includes(me);
+      const label = ready ? 'Waiting for the other player…' : r.again.length ? 'Play again (they are ready)' : 'Play again';
+      add(label, () => zAct({ a: 'again' }), true, ready);
+    }
+    if (!me && (!r.w || !r.b)) add('Take the free place', () => zAct({ a: 'join', id: r.id }), true);
+
+    // Room chat
+    const newest = r.chat[r.chat.length - 1];
+    const last = newest ? r.id + ':' + newest.n : '';
+    if (last !== zLastLine) {
+      zLastLine = last;
+      const box = $('zLines');
+      box.textContent = '';
+      for (const l of r.chat) {
+        const d = el('div', 'zl' + (l.from ? '' : ' sys'));
+        if (l.from) d.append(el('b', '', l.from === state.me.id ? 'You' : l.name), ': ');
+        d.append(l.text);
+        d.title = new Date(l.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        box.appendChild(d);
+      }
+      if (newest && newest.from === state.me.id) zStick = true;
+      if (zStick) box.scrollTop = box.scrollHeight;
+    } else if (!last) $('zLines').textContent = '';
+    $('zSend').disabled = !z.online;
+  }
+
+  function zSeat(box, r, c) {
+    box.textContent = '';
+    const s = r[c], mine = !!s && s.id === state.me.id;
+    box.append(el('span', 'zpip ' + c), el('span', 'nm', s ? (mine ? 'You' : s.name) : 'Free place'));
+    if (s && !s.online) box.append(el('span', 'tag', 'reconnecting…'));
+    if (r.state === 'playing' && r.turn === c) {
+      box.append(el('span', 'turn', (mine ? 'Your turn' : 'Their turn') + (r.check ? ' · check' : '')));
+    }
+  }
+
+  function renderRooms(rooms) {
+    const rows = $('zRows'); rows.textContent = '';
+    if (!rooms.length) rows.appendChild(el('div', 'empty', 'No rooms yet. Create one, and everyone on your network will see it here.'));
+    for (const r of rooms) {
+      const row = el('div', 'zrow'), mid = el('div', 'mid');
+      mid.append(
+        el('div', 'title', r.name),
+        el('div', 'sub', (r.state === 'playing' ? r.players.join(' and ') : r.open ? 'Waiting for a player' : 'Finished') +
+          (r.watching ? ' · ' + r.watching + ' watching' : ''))
+      );
+      const b = el('button', 'secondary' + (r.open ? ' main' : ''), r.open ? 'Join' : 'Watch');
+      b.onclick = () => zAct({ a: 'join', id: r.id });
+      row.append(mid, b); rows.appendChild(row);
+    }
+  }
+
+  function zSend() {
+    const t = $('zText').value.trim();
+    if (!t || !state.zone.online) return;
+    zAct({ a: 'say', text: t }); $('zText').value = '';
+  }
+  $('zLines').addEventListener('scroll', () => {
+    const b = $('zLines');
+    if (b.clientHeight) zStick = b.scrollHeight - b.scrollTop - b.clientHeight < 40;
+  });
+  new ResizeObserver(() => { if (zStick) $('zLines').scrollTop = $('zLines').scrollHeight; }).observe($('zLines'));
+  $('zSend').onclick = zSend;
+  $('zText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); zSend(); } });
+  $('zCreate').onclick = () => zAct({ a: 'create', side: $('zSide').value });
+  $('zoneBtn').onclick = () => vscode.postMessage({ type: 'zone', open: true });
+  $('zBack').onclick = () => vscode.postMessage({ type: 'zone', open: false });
+  $('zLeave').onclick = () => {
+    const r = state.zone.room;
+    // Ask first only when leaving ends a game.
+    if (zColor(r) && r.state === 'playing') zSure('leave', { a: 'leave' }); else zAct({ a: 'leave' });
+  };
+`;
