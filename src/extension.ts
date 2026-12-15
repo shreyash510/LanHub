@@ -445,6 +445,9 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     },
     remove: (mid) => void removeMsg(mid),
+    typing: (on) => {
+      if (openKey) chat.sendTyping(openKey, on);
+    },
     copy: (mid) => {
       const m = openKey ? chat.messages(openKey).find((x) => x.mid === mid) : undefined;
       if (m?.text) {

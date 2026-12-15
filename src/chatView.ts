@@ -40,6 +40,7 @@ type FromView =
   | { type: 'edit'; mid: string; text: string }
   | { type: 'remove'; mid: string }
   | { type: 'copy'; mid: string }
+  | { type: 'typing'; on: boolean }
   | { type: 'info'; mid: string }
   | { type: 'zone'; open: boolean }
   | { type: 'zoneAct'; act: ZoneAction };
@@ -63,6 +64,8 @@ export interface ChatViewDeps {
   edit: (mid: string, text: string) => void;
   remove: (mid: string) => void;
   copy: (mid: string) => void;
+  /** I started (on) or stopped typing in the open chat. */
+  typing: (on: boolean) => void;
   info: (mid: string) => void;
   /** Show or close the Zone screen. */
   showZone: (open: boolean) => void;
@@ -161,6 +164,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'remove':
         this.deps.remove(String(m.mid));
         break;
+      case 'typing':
+        this.deps.typing(m.on === true);
+        break;
       case 'copy':
         this.deps.copy(String(m.mid));
         break;
@@ -239,6 +245,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   .row .prev { flex: 1; font-size: 12px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row.unread .time { color: #2fbf71; opacity: 1; font-weight: 600; }
   .row.unread .prev { opacity: 1; }
+  .typing { color: #2fbf71 !important; opacity: 1 !important; font-style: italic; }
   .badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px;
            background: #2fbf71; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
   .empty { padding: 16px 14px; line-height: 1.5; opacity: .8; }
@@ -447,6 +454,15 @@ ${ZONE_HTML}
     if (b < 1048576) return Math.round(b / 1024) + ' KB';
     return (b / 1048576).toFixed(1) + ' MB';
   }
+  /** "typing…", "vinay is typing…", "vinay and Bhushan are typing…" */
+  function typingText(c) {
+    const t = c.typing || [];
+    if (c.kind === 'direct') return 'typing…';
+    if (t.length === 1) return t[0] + ' is typing…';
+    if (t.length === 2) return t[0] + ' and ' + t[1] + ' are typing…';
+    return t.length + ' people are typing…';
+  }
+
   function preview(c) {
     const m = c.last;
     if (!m) return c.kind === 'group' ? c.members.map((x) => x.name).join(', ') : (c.online ? 'Online' : 'Offline');
@@ -473,7 +489,9 @@ ${ZONE_HTML}
       const mid = el('div', 'mid');
       const l1 = el('div', 'l1'); l1.append(el('span', 'title', c.title));
       if (c.last) l1.append(el('span', 'time', timeOf(c.last.time)));
-      const l2 = el('div', 'l2'); l2.append(el('span', 'prev', preview(c)));
+      const l2 = el('div', 'l2');
+      if (c.typing) l2.append(el('span', 'prev typing', typingText(c)));
+      else l2.append(el('span', 'prev', preview(c)));
       if (c.unread) l2.append(el('span', 'badge', String(c.unread)));
       mid.append(l1, l2); r.appendChild(mid);
       r.onclick = () => vscode.postMessage({ type: 'open', key: c.key });
@@ -497,9 +515,11 @@ ${ZONE_HTML}
     const av = $('chatAv'); av.textContent = '';
     av.appendChild(avatar(c.title, c.key, c.online, true, c.kind === 'group'));
     $('chatTitle').textContent = c.title;
-    $('chatSub').textContent = c.kind === 'group'
-      ? c.members.map((m) => (m.id === state.me.id ? 'You' : m.name)).join(', ')
-      : (c.online ? 'online' : 'offline · messages wait until they are back');
+    $('chatSub').textContent = c.typing ? typingText(c)
+      : c.kind === 'group'
+        ? c.members.map((m) => (m.id === state.me.id ? 'You' : m.name)).join(', ')
+        : (c.online ? 'online' : 'offline · messages wait until they are back');
+    $('chatSub').classList.toggle('typing', !!c.typing);
     $('groupBtn').classList.toggle('hidden', c.kind !== 'group');
 
     const box = $('msgs');
@@ -764,6 +784,7 @@ ${ZONE_HTML}
     show('list');
   };
   function send() {
+    stopTyping();
     const t = $('text').value.trim();
     if (editing) {
       if (t) vscode.postMessage({ type: 'edit', mid: editing.mid, text: t });
@@ -779,8 +800,24 @@ ${ZONE_HTML}
     stick = true; // my own message: go to the bottom
   }
   $('sendBtn').onclick = send;
+  // ── Tell others I am typing (at most every 3 seconds; "stopped" after 4 quiet seconds) ──
+  let typingSentAt = 0;
+  let typingStopTimer;
+  function stopTyping() {
+    clearTimeout(typingStopTimer);
+    if (typingSentAt) { typingSentAt = 0; vscode.postMessage({ type: 'typing', on: false }); }
+  }
+  $('text').addEventListener('input', () => {
+    if (editing) return; // editing an old message is not "typing"
+    if (!$('text').value.trim()) { stopTyping(); return; }
+    if (Date.now() - typingSentAt > 3000) { typingSentAt = Date.now(); vscode.postMessage({ type: 'typing', on: true }); }
+    clearTimeout(typingStopTimer);
+    typingStopTimer = setTimeout(stopTyping, 4000);
+  });
+  $('text').addEventListener('blur', stopTyping);
+
   $('text').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); stopTyping(); send(); }
     else if (e.key === 'Escape' && (editing || replyTo)) { e.preventDefault(); clearMode(); }
   });
 

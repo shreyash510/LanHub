@@ -306,6 +306,38 @@ test('seen: blue ticks when the other person opens the chat; can be turned off',
   assert.deepEqual(info, { Bob: 'seen', Chetan: 'delivered' });
 });
 
+test('typing: shows in one-to-one and groups, ends on stop, on a message, or by itself', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  const c = await makeNode('Chetan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', c.n.port);
+  const kA = `d:${b.n.me.id}`;
+  const kB = `d:${a.n.me.id}`;
+  const typingOf = (n: ChatNode, key: string) => n.summary(key)?.typing;
+
+  b.n.sendTyping(kB, true);
+  await until(() => typingOf(a.n, kA)?.[0] === 'Bob', 'a sees bob typing');
+  b.n.sendTyping(kB, false);
+  await until(() => !typingOf(a.n, kA), 'stopped');
+
+  b.n.sendTyping(kB, true);
+  await until(() => !!typingOf(a.n, kA), 'typing again');
+  b.n.sendText(kB, 'hi');
+  await until(() => texts(a.got).includes('hi'), 'msg');
+  assert.equal(typingOf(a.n, kA), undefined); // a message ends "typing…"
+
+  // Group: names of who is typing.
+  const g = a.n.createGroup('G', [b.n.me.id, c.n.me.id]);
+  await until(() => b.n.chats().some((x) => x.key === g) && c.n.chats().some((x) => x.key === g), 'group');
+  b.n.sendTyping(g, true);
+  c.n.sendTyping(g, true);
+  await until(() => (typingOf(a.n, g) ?? []).length === 2, 'two typing');
+  assert.deepEqual([...typingOf(a.n, g)!].sort(), ['Bob', 'Chetan']);
+  // Not shown to the person typing.
+  assert.deepEqual(typingOf(b.n, g), ['Chetan']);
+});
+
 test('images: fetched by themselves so they show; sender has a viewable copy', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bob');

@@ -150,7 +150,12 @@ export interface ChatSummary {
   last?: Msg;
   unread: number;
   members?: MemberRef[];
+  /** Names of people typing in this chat right now. */
+  typing?: string[];
 }
+
+/** How long "typing…" stays without a new signal. */
+const TYPING_FOR_MS = 6_000;
 
 /** Called while a file goes up or down: bytes done so far, and the total. */
 export type Progress = (done: number, total: number) => void;
@@ -192,6 +197,8 @@ type Wire =
   | { t: 'zroom'; room: RoomInfo | null }
   | { t: 'zview'; room: RoomView | null }
   | { t: 'zact'; act: ZoneAction }
+  /** "I am typing in this chat" (on) or "I stopped" (off). Never saved or queued. */
+  | { t: 'typing'; to: string; on: boolean }
   | { t: 'ping' };
 
 type Announce = { t: 'here' | 'gone'; p: string; id: string; name: string; port: number; v?: string; u?: string };
@@ -734,6 +741,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       if (port) this.seen(msg.id, msg.name, plainIp(conn.socket.remoteAddress), port, msg.v, msg.u);
       conn.onReady?.(msg.id);
       this.flush(msg.id);
+      this.sendWaitingTyping(msg.id);
       this.zoneHello(conn, msg.id);
       this.emit('changed');
       return;
@@ -753,6 +761,9 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       }
       case 'ack':
         this.onAck(peer, conn, Array.isArray(msg.iids) ? msg.iids : []);
+        break;
+      case 'typing':
+        this.onTyping(peer, String(msg.to), msg.on === true);
         break;
       case 'fget':
         void this.serveFile(conn, String(msg.req).slice(0, 40), String(msg.fid));
@@ -886,6 +897,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       const quote = cleanQuote(w.replyTo);
       if (quote) m.replyTo = quote;
       if (!m.text && !m.file) return;
+      this.stopTyping(key, peer);
       if (this.addMsg(m, true)) {
         this.emit('message', key, m, false);
         if (m.file) this.wantImage(m.file);
@@ -1033,6 +1045,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         online: this.isOnline(c.id),
         last: ch?.msgs[ch.msgs.length - 1],
         unread: ch?.unread ?? 0,
+        typing: this.typingIn(key),
       });
     }
     for (const g of Object.values(this.store.groups)) {
@@ -1046,6 +1059,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         last: ch?.msgs[ch.msgs.length - 1],
         unread: ch?.unread ?? 0,
         members: g.members.map((m) => ({ id: m.id, name: this.nameOf(m.id) })),
+        typing: this.typingIn(key),
       });
     }
     return out.sort((a, b) => {
@@ -1055,6 +1069,70 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       if (a.online !== b.online) return a.online ? -1 : 1;
       return a.title.localeCompare(b.title);
     });
+  }
+
+  // ── Typing… ──
+
+  /** Who is typing where: chat key → person id → until when. */
+  private typing = new Map<string, Map<string, number>>();
+  private typingTimer?: NodeJS.Timeout;
+
+  private typingIn(key: string): string[] | undefined {
+    const now = Date.now();
+    const who = [...(this.typing.get(key) ?? new Map<string, number>()).entries()]
+      .filter(([, until]) => until > now)
+      .map(([id]) => this.nameOf(id));
+    return who.length ? who : undefined;
+  }
+
+  private onTyping(peer: string, to: string, on: boolean) {
+    const key = to === 'd' ? `d:${peer}` : to;
+    if (key.startsWith('g:') && !this.store.groups[key.slice(2)]?.members.some((m) => m.id === peer)) return;
+    if (key.startsWith('d:') && !this.store.contacts[peer]) return;
+    let m = this.typing.get(key);
+    if (!m) this.typing.set(key, (m = new Map()));
+    const was = m.has(peer) && (m.get(peer) ?? 0) > Date.now();
+    if (on) m.set(peer, Date.now() + TYPING_FOR_MS);
+    else m.delete(peer);
+    if (was !== on) this.emit('changed');
+    // Take "typing…" away by itself if no new signal comes.
+    clearTimeout(this.typingTimer);
+    this.typingTimer = setTimeout(() => this.emit('changed'), TYPING_FOR_MS + 100);
+    this.typingTimer.unref();
+  }
+
+  /** Tell the others in this chat that I am typing (or stopped). Only to people connected right now. */
+  sendTyping(key: string, on: boolean) {
+    const to = key.startsWith('d:') ? 'd' : key;
+    for (const peer of this.recipients(key)) {
+      const conn = this.conns.get(peer);
+      if (conn) {
+        write(conn.socket, { t: 'typing', to, on });
+        this.typingWaiting.delete(peer);
+      } else if (on) {
+        // Not connected yet: send it as soon as we are (if still fresh).
+        this.typingWaiting.set(peer, { to, at: Date.now() });
+        this.connectTo(peer);
+      } else {
+        this.typingWaiting.delete(peer);
+      }
+    }
+  }
+
+  /** "Typing" signals waiting for a connection: person id → chat and when. */
+  private typingWaiting = new Map<string, { to: string; at: number }>();
+
+  private sendWaitingTyping(peer: string) {
+    const w = this.typingWaiting.get(peer);
+    const conn = this.conns.get(peer);
+    if (!w || !conn) return;
+    this.typingWaiting.delete(peer);
+    if (Date.now() - w.at < 4000) write(conn.socket, { t: 'typing', to: w.to, on: true });
+  }
+
+  /** A message from someone ends their "typing…". */
+  private stopTyping(key: string, peer: string) {
+    if (this.typing.get(key)?.delete(peer)) this.emit('changed');
   }
 
   summary(key: string): ChatSummary | undefined {
