@@ -1,0 +1,139 @@
+// LAN Chess screen sharing: the sharer's window.
+// 1. Pick a screen or window. 2. Answer each viewer's video link offer with that picture.
+'use strict';
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+let stream = null;
+let what = '';
+/** Viewer id → RTCPeerConnection */
+const peers = new Map();
+const names = new Map();
+
+function waitIce(pc) {
+  return new Promise((resolve) => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    const done = () => {
+      if (pc.iceGatheringState === 'complete') {
+        pc.removeEventListener('icegatheringstatechange', done);
+        resolve();
+      }
+    };
+    pc.addEventListener('icegatheringstatechange', done);
+    setTimeout(resolve, 2500); // on a local network this is quick
+  });
+}
+
+function showWatchers() {
+  const n = peers.size;
+  const list = [...peers.keys()].map((id) => names.get(id) || 'someone');
+  $('who').textContent = n ? 'Watching: ' + list.join(', ') : 'Nobody is watching yet.';
+  window.share.send({ type: 'watchers', ids: [...peers.keys()] });
+}
+
+async function listSources() {
+  const list = $('list');
+  list.textContent = '';
+  let sources = [];
+  try {
+    sources = await window.share.sources();
+  } catch (e) {
+    $('err').textContent = 'Could not list screens: ' + e.message;
+    return;
+  }
+  sources.sort((a, b) => Number(b.screen) - Number(a.screen));
+  for (const s of sources) {
+    const d = document.createElement('div');
+    d.className = 'src';
+    d.tabIndex = 0;
+    const img = document.createElement('img');
+    if (s.thumb) img.src = s.thumb;
+    const nm = document.createElement('div');
+    nm.className = 'nm';
+    nm.textContent = s.screen ? (s.name === 'Entire Screen' ? 'Whole screen' : s.name) : s.name;
+    const kind = document.createElement('div');
+    kind.className = 'kind';
+    kind.textContent = s.screen ? 'Screen' : 'Window';
+    d.append(img, nm, kind);
+    d.onclick = () => start(s);
+    d.onkeydown = (e) => { if (e.key === 'Enter') start(s); };
+    list.appendChild(d);
+  }
+  if (params.get('auto') === '1') {
+    const first = sources.find((s) => s.screen) || sources[0];
+    if (first) start(first);
+  }
+}
+
+async function start(s) {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: s.id, maxWidth: 1920, maxHeight: 1080, maxFrameRate: 15 } },
+    });
+  } catch (e) {
+    $('err').textContent = 'Could not share that: ' + e.message;
+    return;
+  }
+  const track = stream.getVideoTracks()[0];
+  if (track) {
+    track.contentHint = 'detail'; // sharp text over smooth motion
+    track.onended = stop; // the shared window was closed
+  }
+  what = s.screen ? 'your screen' : s.name;
+  $('what').textContent = 'Sharing ' + what;
+  $('pick').classList.add('hidden');
+  $('bar').classList.remove('hidden');
+  window.share.compact();
+  window.share.send({ type: 'started', title: s.screen ? 'Screen' : s.name });
+}
+
+async function onOffer(from, sdp, name) {
+  if (!stream) return;
+  peers.get(from)?.close();
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  peers.set(from, pc);
+  names.set(from, name || names.get(from));
+  for (const t of stream.getTracks()) pc.addTrack(t, stream);
+  pc.onconnectionstatechange = () => {
+    if (['failed', 'closed', 'disconnected'].includes(pc.connectionState) && peers.get(from) === pc) {
+      if (pc.connectionState !== 'disconnected') {
+        peers.delete(from);
+        showWatchers();
+      }
+    }
+  };
+  await pc.setRemoteDescription({ type: 'offer', sdp });
+  // Keep the picture sharp but not too heavy for the network.
+  for (const sender of pc.getSenders()) {
+    const p = sender.getParameters();
+    p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
+    p.encodings[0].maxBitrate = 4_000_000;
+    p.degradationPreference = 'maintain-resolution';
+    sender.setParameters(p).catch(() => undefined);
+  }
+  await pc.setLocalDescription(await pc.createAnswer());
+  await waitIce(pc);
+  window.share.send({ type: 'answer', to: from, sdp: pc.localDescription.sdp });
+  showWatchers();
+}
+
+function stop() {
+  for (const pc of peers.values()) pc.close();
+  peers.clear();
+  if (stream) for (const t of stream.getTracks()) t.stop();
+  stream = null;
+  window.share.send({ type: 'stopped' });
+  window.close();
+}
+
+window.share.on((m) => {
+  if (m.type === 'offer') onOffer(m.from, m.sdp, m.name).catch((e) => window.share.send({ type: 'log', text: 'offer failed: ' + e.message }));
+  else if (m.type === 'bye') {
+    peers.get(m.from)?.close();
+    peers.delete(m.from);
+    showWatchers();
+  } else if (m.type === 'stop') stop();
+});
+$('cancel').onclick = () => window.close();
+$('stop').onclick = stop;
+listSources();

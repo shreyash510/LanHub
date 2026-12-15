@@ -8,6 +8,7 @@ import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
 import { ChatWindow, themeCss } from './chatWindow';
 import { ZoneTree } from './zoneTree';
+import { Sharing, SharingTree } from './share';
 import { isValidPin, PinLock } from './pinLock';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
@@ -166,6 +167,42 @@ export async function activate(context: vscode.ExtensionContext) {
   const people = new PeopleView();
   const zoneTree = new ZoneTree();
   context.subscriptions.push(zoneTree);
+  // ── Sharing: show my screen live to people on the network ──
+  const sharing = new Sharing(chat, context.extensionPath, dataDir, {
+    canShowNames: () => unlocked(),
+    notificationsOn: () => config().get<string>('notifications', 'whenHidden') !== 'off',
+  });
+  const sharingTree = new SharingTree(sharing, (id) => chat.nameOf(id));
+  context.subscriptions.push(sharing, sharingTree);
+  const shareStart = async () => {
+    if (!unlocked()) return view.reveal();
+    if (sharing.isSharing) return sharing.showSender();
+    const items = chat
+      .chats()
+      .filter((c) => c.kind === 'direct' || (c.members?.length ?? 0) > 1)
+      .sort((a, b) => Number(b.online) - Number(a.online))
+      .map((c) => ({
+        label: (c.kind === 'group' ? '$(organization) ' : '$(person) ') + c.title,
+        description: c.online ? 'online' : 'offline',
+        key: c.key,
+      }));
+    if (!items.length) {
+      void vscode.window.showInformationMessage('Nobody to share with yet. People on your network show up in People.');
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(items, {
+      canPickMany: true,
+      title: 'Share my screen',
+      placeHolder: 'Who can watch? (only the people you pick can see it)',
+    });
+    if (!picked?.length) return;
+    const ids = new Set<string>();
+    for (const p of picked) {
+      if (p.key.startsWith('d:')) ids.add(p.key.slice(2));
+      else for (const m of chat.groupMembers(p.key.slice(2))) if (m.id !== chat.me.id) ids.add(m.id);
+    }
+    await sharing.start([...ids]);
+  };
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   status.command = 'lanChess.open';
   context.subscriptions.push(people, status);
@@ -281,6 +318,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const list = chat.contacts();
       people.setPeople(unlocked() ? list : []);
       zoneTree.set(chat.zoneState(), chat.me.id, !unlocked());
+      sharingTree.setLocked(!unlocked());
       const messages = chat.unreadTotal();
       taskbar.badge(taskbarOn() ? messages : 0);
       const unread = messages + (zoneDot ? 1 : 0);
@@ -866,6 +904,18 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand('lanChess.popOut', () => popOut()),
+    vscode.commands.registerCommand('lanChess.shareStart', () => shareStart()),
+    vscode.commands.registerCommand('lanChess.shareStop', () => sharing.stop()),
+    vscode.commands.registerCommand('lanChess.shareShow', () => sharing.showSender()),
+    vscode.commands.registerCommand('lanChess.shareWatch', (id?: string) => {
+      if (!unlocked()) return view.reveal();
+      if (id) return sharing.watch(id);
+      const list = sharing.shares();
+      if (!list.length) return void vscode.window.showInformationMessage('Nobody is sharing their screen with you right now.');
+      void vscode.window
+        .showQuickPick(list.map((x) => ({ label: x.name, description: x.title, id: x.id })), { title: 'Watch a screen' })
+        .then((p) => p && sharing.watch(p.id));
+    }),
     vscode.commands.registerCommand('lanChess.zone', () => {
       if (!unlocked()) return view.reveal();
       if (zoneOpen && view.isVisible()) return showZone(false);

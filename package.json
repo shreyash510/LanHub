@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -43,6 +43,11 @@
         {
           "id": "lanChess.zone",
           "name": "Zone",
+          "size": 1
+        },
+        {
+          "id": "lanChess.sharing",
+          "name": "Sharing",
           "size": 1
         }
       ]
@@ -118,6 +123,28 @@
         "title": "Open the Zone",
         "category": "LAN Chess",
         "icon": "$(game)"
+      },
+      {
+        "command": "lanChess.shareStart",
+        "title": "Share my screen",
+        "category": "LAN Chess",
+        "icon": "$(device-desktop)"
+      },
+      {
+        "command": "lanChess.shareStop",
+        "title": "Stop sharing my screen",
+        "category": "LAN Chess",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "lanChess.shareWatch",
+        "title": "Watch a shared screen",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.shareShow",
+        "title": "Show my sharing bar",
+        "category": "LAN Chess"
       }
     ],
     "keybindings": [
@@ -131,6 +158,10 @@
       "commandPalette": [
         {
           "command": "lanChess.openChat",
+          "when": "false"
+        },
+        {
+          "command": "lanChess.shareShow",
           "when": "false"
         }
       ],
@@ -163,6 +194,11 @@
         {
           "command": "lanChess.zoneOpen",
           "when": "view == lanChess.zone",
+          "group": "navigation@0"
+        },
+        {
+          "command": "lanChess.shareStart",
+          "when": "view == lanChess.sharing",
           "group": "navigation@0"
         }
       ]

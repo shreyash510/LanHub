@@ -70,31 +70,8 @@ export class ChatWindow {
   }
 
   private async launch(html: string, opts: WindowOptions) {
-    let exe: string;
-    try {
-      exe = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: 'LAN Chess: setting up the separate window (one time)' },
-        async (p) => {
-          let last = 0;
-          return ensureElectron(
-            this.extensionPath,
-            path.join(this.storageDir, 'electron'),
-            (message, percent) => {
-              const increment = percent !== undefined ? Math.max(0, percent - last) : undefined;
-              if (percent !== undefined) last = percent;
-              p.report({ message, increment });
-            },
-            // vscode-media may have downloaded the same Electron already.
-            [path.join(path.dirname(this.storageDir), 'turbosoft.vscode-media')]
-          );
-        }
-      );
-    } catch (e) {
-      void vscode.window.showErrorMessage(
-        `LAN Chess could not open a separate window (${(e as Error).message}). Check your internet connection and try again.`
-      );
-      return;
-    }
+    const exe = await findElectron(this.extensionPath, this.storageDir);
+    if (!exe) return;
 
     // The page is written to a file, so the window can open it.
     const dir = path.join(this.storageDir, 'window');
@@ -128,6 +105,36 @@ export class ChatWindow {
       void vscode.window.showErrorMessage(`LAN Chess could not open a separate window (${e.message}).`);
       gone();
     });
+  }
+}
+
+/**
+ * Electron for the LAN Chess windows (chat window, screen sharing): vscode-media's copy if it is
+ * there, else downloaded once (with a progress bar). Undefined (after telling the user) if it fails.
+ */
+export async function findElectron(extensionPath: string, storageDir: string): Promise<string | undefined> {
+  try {
+    return await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'LAN Chess: setting up windows (one time)' },
+      async (p) => {
+        let last = 0;
+        return ensureElectron(
+          extensionPath,
+          path.join(storageDir, 'electron'),
+          (message, percent) => {
+            const increment = percent !== undefined ? Math.max(0, percent - last) : undefined;
+            if (percent !== undefined) last = percent;
+            p.report({ message, increment });
+          },
+          [path.join(path.dirname(storageDir), 'turbosoft.vscode-media')]
+        );
+      }
+    );
+  } catch (e) {
+    void vscode.window.showErrorMessage(
+      `LAN Chess could not set up its window (${(e as Error).message}). Check your internet connection and try again.`
+    );
+    return undefined;
   }
 }
 

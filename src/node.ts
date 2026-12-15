@@ -199,6 +199,10 @@ type Wire =
   | { t: 'zact'; act: ZoneAction }
   /** "I am typing in this chat" (on) or "I stopped" (off). Never saved or queued. */
   | { t: 'typing'; to: string; on: boolean }
+  /** Screen sharing: 'I am sharing my screen with you' (repeated while it lasts) or 'I stopped'. */
+  | { t: 'share'; on: boolean; title?: string }
+  /** Screen sharing: setting up the video link (WebRTC offer / answer / bye). */
+  | { t: 'sig'; data: unknown }
   | { t: 'ping' };
 
 type Announce = { t: 'here' | 'gone'; p: string; id: string; name: string; port: number; v?: string; u?: string };
@@ -241,6 +245,10 @@ export interface NodeEvents {
   changed: [];
   /** A new message in a chat (mine too). */
   message: [key: string, msg: Msg, mine: boolean];
+  /** Someone tells me they share their screen with me (on), or stopped. */
+  share: [from: string, on: boolean, title: string];
+  /** A screen-sharing setup message from someone. */
+  sig: [from: string, data: unknown];
   /** Someone reacted to a message ("" = took the reaction away). */
   reaction: [key: string, msg: Msg, from: string, emoji: string];
 }
@@ -765,6 +773,12 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       case 'ack':
         this.onAck(peer, conn, Array.isArray(msg.iids) ? msg.iids : []);
         break;
+      case 'share':
+        this.emit('share', peer, msg.on === true, cleanText(msg.title).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80));
+        break;
+      case 'sig':
+        if (msg.data && typeof msg.data === 'object' && JSON.stringify(msg.data).length < 200_000) this.emit('sig', peer, msg.data);
+        break;
       case 'typing':
         this.onTyping(peer, String(msg.to), msg.on === true);
         break;
@@ -1138,6 +1152,23 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     clearTimeout(this.typingTimer);
     this.typingTimer = setTimeout(() => this.emit('changed'), TYPING_FOR_MS + 100);
     this.typingTimer.unref();
+  }
+
+  // ── Screen sharing (the video itself goes straight between the two windows) ──
+
+  /** Tell these people I share my screen with them (or that I stopped). */
+  sendShare(ids: string[], on: boolean, title: string) {
+    for (const id of ids) {
+      const conn = this.conns.get(id);
+      if (conn) write(conn.socket, { t: 'share', on, title });
+      else if (on) this.connectTo(id);
+    }
+  }
+
+  /** Send a screen-sharing setup message to one person. */
+  async sendSig(peer: string, data: unknown): Promise<void> {
+    const conn = await this.connection(peer);
+    write(conn.socket, { t: 'sig', data });
   }
 
   /** Tell the others in this chat that I am typing (or stopped). Only to people connected right now. */

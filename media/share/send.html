@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; media-src mediastream: blob:;">
+<title>LAN Chess · Share your screen</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1e1e1e; color: #ccc; font: 13px "Segoe UI", system-ui, sans-serif; }
+  .hidden { display: none !important; }
+  #pick { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 12px; gap: 10px; }
+  h1 { font-size: 15px; margin: 0; color: #eee; }
+  .hint { opacity: .75; font-size: 12px; }
+  #list { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; align-content: start; }
+  .src { border: 2px solid #3c3c3c; border-radius: 6px; padding: 6px; cursor: pointer; background: #252526; }
+  .src:hover, .src:focus { border-color: #0078d4; outline: none; }
+  .src img { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #111; border-radius: 3px; display: block; }
+  .src .nm { margin-top: 5px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .src .kind { font-size: 10px; opacity: .6; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; }
+  button { font: inherit; border: none; border-radius: 3px; padding: 6px 14px; cursor: pointer; background: #3a3d41; color: #fff; }
+  button:hover { background: #45494e; }
+  button.stop { background: #c42b1c; } button.stop:hover { background: #a1261a; }
+  #bar { height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 14px; box-sizing: border-box; }
+  #bar .top { display: flex; align-items: center; gap: 8px; }
+  #bar .dot { width: 10px; height: 10px; border-radius: 50%; background: #e5484d; animation: blink 1.2s infinite; flex: none; }
+  @keyframes blink { 50% { opacity: .3; } }
+  #bar .what { flex: 1; font-weight: 600; color: #eee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar .who { font-size: 12px; opacity: .8; }
+  #err { color: #f48771; font-size: 12px; }
+</style>
+</head>
+<body>
+  <section id="pick">
+    <h1>Share your screen</h1>
+    <div class="hint">Choose what the people you picked will see. Nothing is shared until you click one.</div>
+    <div id="list"></div>
+    <div id="err"></div>
+    <div class="row"><button id="cancel">Cancel</button></div>
+  </section>
+  <section id="bar" class="hidden">
+    <div class="top"><span class="dot"></span><span class="what" id="what">Sharing</span><button class="stop" id="stop">Stop</button></div>
+    <div class="who" id="who">Nobody is watching yet.</div>
+  </section>
+  <script src="send.js"></script>
+</body>
+</html>

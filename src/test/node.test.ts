@@ -338,6 +338,34 @@ test('typing: shows in one-to-one and groups, ends on stop, on a message, or by 
   assert.deepEqual(typingOf(b.n, g), ['Chetan']);
 });
 
+test('screen sharing: "sharing with you" and setup messages reach only the person sent to', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  const c = await makeNode('Chetan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', c.n.port);
+  await until(() => b.n.contacts().some((x) => x.name === 'Asha') && c.n.contacts().some((x) => x.name === 'Asha'), 'both know a');
+  const shares: [string, boolean, string][] = [];
+  const cShares: unknown[] = [];
+  const sigs: [string, unknown][] = [];
+  b.n.on('share', (from, on, title) => shares.push([from, on, title]));
+  c.n.on('share', (...x) => cShares.push(x));
+  a.n.on('sig', (from, data) => sigs.push([from, data]));
+
+  a.n.sendShare([b.n.me.id], true, '  Screen 1\u0000  ');
+  await until(() => shares.length === 1, 'b told');
+  assert.deepEqual(shares[0], [a.n.me.id, true, 'Screen 1']);
+
+  await b.n.sendSig(a.n.me.id, { kind: 'offer', sdp: 'v=0' });
+  await until(() => sigs.length === 1, 'offer arrives');
+  assert.deepEqual(sigs[0], [b.n.me.id, { kind: 'offer', sdp: 'v=0' }]);
+
+  a.n.sendShare([b.n.me.id], false, '');
+  await until(() => shares.length === 2 && shares[1][1] === false, 'b told it ended');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(cShares.length, 0); // Chetan was not picked: hears nothing
+});
+
 test('clear chat, delete all chats, and forgot-PIN erase (only on this computer)', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bob');

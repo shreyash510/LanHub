@@ -1,7 +1,7 @@
 # LAN Chess (VS Code extension)
 
 Chat with people and groups on the same Wi-Fi or office network, right inside VS Code, like WhatsApp.
-No server, no sign-up, no IP or code needed. Play chess in the **Zone**.
+No server, no sign-up, no IP or code needed. Play games in the **Zone**, and show your screen live with **Sharing**.
 
 ## Getting started
 
@@ -90,6 +90,22 @@ Click **Zone** (before **＋ Group**). The Zone always opens on **games and room
 - **Lost connection:** the game waits. Someone who is away for 5 minutes is taken out of the room.
 - The room runs on the computer of the person who created it. When that person leaves, the room closes for everyone.
 - Everyone who wants to play needs a version with the Zone. Older versions can still chat.
+
+## Sharing (show your screen live)
+
+The **Sharing** section in the LAN Chess sidebar (below Chat, People and Zone) lets you show your screen to people on
+the same network, live.
+
+- **Start:** click **Share my screen…**, tick who can watch (people or whole groups), then pick your **whole screen** or
+  **one window**. A small **Sharing — Stop** bar stays in the corner of your screen while you share.
+- **Who can watch:** only the people you picked. Nobody else is told, and their requests are refused.
+- **Watching:** when someone shares with you, a note pops up with **Watch**, and they show under **Shared with you**.
+  Click to open their screen in its own window. **Double-click** it for full screen.
+- **While sharing:** the sidebar shows how many people are watching (hover to see who). Click **Stop sharing**
+  (or **Stop** on the bar) to end it; the viewers see "Screen sharing ended".
+- The picture goes straight from your computer to theirs over the local network (it does not pass through any
+  server). Up to 15 frames a second, full HD. There is no sound and no remote control: watchers can only look.
+- Uses the same Electron as the separate window. Everyone needs a version with Sharing (0.12.0 or newer).
 
 ## Separate window (move it anywhere, see-through)
 
@@ -197,6 +213,8 @@ After that, new versions come through **Updates from a colleague**.
 - `src/chess.ts`: the rules of chess.
 - `src/zone.ts`: a Zone room (seats, moves, draw, room chat). `src/zoneUi.ts`: its screen in the panel.
 - `src/chatView.ts`: the panel (chats list, chat, new group, menus, paste).
+- `src/share.ts` + `media/share/`: screen sharing (the sidebar list, and the Electron windows that send and show
+  the picture with WebRTC; LAN Chess only carries the short setup messages).
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.
