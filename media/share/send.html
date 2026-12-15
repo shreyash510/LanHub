@@ -27,6 +27,12 @@
   #bar .what { flex: 1; font-weight: 600; color: #eee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #bar .who { font-size: 12px; opacity: .8; }
   #err { color: #f48771; font-size: 12px; }
+  .ask, .ctl { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 6px 8px; border-radius: 4px; }
+  .ask { background: #3b2f00; color: #ffe08a; }
+  .ctl { background: #4a1414; color: #ffb4b4; }
+  .ask span, .ctl span { flex: 1; }
+  button.allow { background: #0e7a0d; } button.allow:hover { background: #0b630a; }
+  .small { padding: 4px 10px; }
 </style>
 </head>
 <body>
@@ -40,6 +46,8 @@
   <section id="bar" class="hidden">
     <div class="top"><span class="dot"></span><span class="what" id="what">Sharing</span><button class="stop" id="stop">Stop</button></div>
     <div class="who" id="who">Nobody is watching yet.</div>
+    <div class="ask hidden" id="ask"><span id="askText"></span><button class="allow small" id="allow">Allow</button><button class="small" id="deny">No</button></div>
+    <div class="ctl hidden" id="ctl"><span id="ctlText"></span><button class="stop small" id="takeBack">Take back</button></div>
   </section>
   <script src="send.js"></script>
 </body>

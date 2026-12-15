@@ -1,11 +1,14 @@
 // LAN Chess screen sharing: one small Electron app, started by the extension (src/share.ts).
 //   main.js send            → the sharer: pick a screen or window, then a small "Sharing — Stop" bar
 //   main.js view <title>    → a viewer: shows someone's screen
+// Remote control: a viewer may ask; only after the sharer clicks Allow does this app start
+// input.ps1, which does the viewer's mouse and keys on the sharer's screen.
 // It talks to the extension over Node's IPC channel. The video itself goes straight
 // between the sharer's and the viewer's windows (WebRTC, on the local network).
 'use strict';
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, globalShortcut } = require('electron');
 const path = require('path');
+const { spawn } = require('child_process');
 
 // Use the computers' real network addresses for the video link (it stays on the local network).
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
@@ -55,17 +58,97 @@ ipcMain.handle('sources', async () => {
   const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
   return list
     .filter((s) => !s.name.startsWith('LAN Chess ·'))
-    .map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), thumb: s.thumbnail.isEmpty() ? '' : s.thumbnail.toDataURL() }));
+    .map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), thumb: s.thumbnail.isEmpty() ? '' : s.thumbnail.toDataURL(), displayId: s.display_id || '' }));
 });
 
 // After choosing: the sharer window becomes a small bar in the bottom-right corner.
-ipcMain.on('compact', () => {
+ipcMain.on('compact', () => barHeight(112));
+/** The bar grows when it asks "Allow control?" or shows who is in control. */
+ipcMain.on('barHeight', (_e, h) => {
+  barHeight(Math.max(96, Math.min(220, Number(h) || 112)));
+  if (win && h > 112) {
+    win.showInactive();
+    win.flashFrame(true);
+  }
+});
+function barHeight(h) {
   if (!win) return;
   const { workArea } = screen.getPrimaryDisplay();
   win.setMinimumSize(300, 96);
-  win.setBounds({ width: 360, height: 112, x: workArea.x + workArea.width - 376, y: workArea.y + workArea.height - 128 });
-  win.setAlwaysOnTop(true, 'floating');
+  win.setBounds({ width: 380, height: h, x: workArea.x + workArea.width - 396, y: workArea.y + workArea.height - h - 16 });
+  win.setAlwaysOnTop(true, 'screen-saver');
+}
+
+// ── Remote control (sharer side) ──
+/** What is being shared: only a whole screen can be controlled. */
+let chosen = null;
+let helper = null;
+let display = null;
+ipcMain.on('chosen', (_e, c) => {
+  chosen = c && typeof c === 'object' ? { screen: !!c.screen, displayId: String(c.displayId || '') } : null;
 });
+ipcMain.on('control', (_e, on) => (on ? startControl() : stopControl()));
+function startControl() {
+  if (helper || role !== 'send' || !chosen || !chosen.screen) return;
+  const all = screen.getAllDisplays();
+  display = all.find((d) => String(d.id) === chosen.displayId) || (all.length === 1 ? all[0] : screen.getPrimaryDisplay());
+  const p = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'input.ps1')],
+    { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }
+  );
+  p.on('error', () => undefined);
+  p.stdin.on('error', () => undefined);
+  p.on('exit', () => {
+    if (helper === p) helper = null;
+  });
+  helper = p;
+  // The sharer can always take control back from the keyboard.
+  globalShortcut.register('Control+Alt+Escape', () => win && win.webContents.send('fromExt', { type: 'takeBack' }));
+}
+function stopControl() {
+  globalShortcut.unregisterAll();
+  const p = helper;
+  helper = null;
+  if (!p) return;
+  try {
+    p.stdin.write('x\n'); // let go of any key or button still held
+    p.stdin.end();
+  } catch {
+    // already gone
+  }
+  setTimeout(() => p.kill(), 1500).unref();
+}
+const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+/** A viewer's mouse or key event → one line for input.ps1 (anything odd is dropped). */
+function toLine(ev) {
+  if (!ev || typeof ev !== 'object') return '';
+  if (ev.t === 'm' && num(ev.x, 0, 1) && num(ev.y, 0, 1)) {
+    const b = display.bounds;
+    const dip = { x: Math.round(b.x + ev.x * (b.width - 1)), y: Math.round(b.y + ev.y * (b.height - 1)) };
+    const p = screen.dipToScreenPoint ? screen.dipToScreenPoint(dip) : dip;
+    return 'm ' + Math.round(p.x) + ' ' + Math.round(p.y);
+  }
+  if ((ev.t === 'd' || ev.t === 'u') && Number.isInteger(ev.b) && num(ev.b, 0, 2)) return ev.t + ' ' + ev.b;
+  if (ev.t === 'w' && num(ev.dy, -2400, 2400)) {
+    const d = Math.round(-ev.dy * 1.2); // browser: down is +; Windows: up is +
+    return d ? 'w ' + d : '';
+  }
+  if (ev.t === 'k' && Number.isInteger(ev.c) && num(ev.c, 1, 254)) return 'k ' + ev.c + ' ' + (ev.down ? 1 : 0);
+  return '';
+}
+ipcMain.on('input', (_e, ev) => {
+  if (!helper || !display) return;
+  const line = toLine(ev);
+  if (line) {
+    try {
+      helper.stdin.write(line + '\n');
+    } catch {
+      // helper gone
+    }
+  }
+});
+app.on('will-quit', stopControl);
 
 ipcMain.on('toExt', (_e, m) => send(m));
 

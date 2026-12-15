@@ -107,8 +107,25 @@ the same network, live.
 - **While sharing:** the sidebar shows how many people are watching (hover to see who). Click **Stop sharing**
   (or **Stop** on the bar) to end it; the viewers see "Screen sharing ended".
 - The picture goes straight from your computer to theirs over the local network (it does not pass through any
-  server). Up to 15 frames a second, full HD. There is no sound and no remote control: watchers can only look.
-- Uses the same Electron as the separate window. Everyone needs a version with Sharing (0.12.0 or newer).
+  server). Up to 15 frames a second, full HD. There is no sound.
+
+### Remote control (only when the sharer allows it)
+
+- **Ask:** while watching, click **🖱 Ask for control** at the top right of the picture.
+- **Allow or No:** the sharer's **Sharing** bar shows "**X wants to control your screen.**" with **Allow** and **No**.
+  Nothing happens until they click **Allow**. No answer in 30 seconds counts as **No**.
+- **In control:** the picture gets a red edge. Click it, then use your mouse (click, right-click, drag, scroll)
+  and keyboard as if you were there. Double-click now goes to their screen; use **⛶** for full screen.
+- **The sharer always sees it:** the bar says "**🖱 X is controlling your screen.**"
+- **Ending it:** the sharer clicks **Take back** or presses **Ctrl+Alt+Esc**; the watcher clicks **■ Stop control**;
+  or sharing stops. Any key or button still held is let go.
+- One person at a time. Works only when the **whole screen** is shared (not one window).
+- Windows does not let it click on "run as administrator" windows, the "Do you want to allow…" (dimmed screen)
+  questions, or the lock screen. The sharer has to do those.
+- Keys that Windows keeps for itself on the watcher's computer (like **Ctrl+Alt+Del**, **Alt+Tab** and the
+  **Windows key**) are not sent.
+- Uses the same Electron as the separate window. Everyone needs a version with Sharing (0.12.0 or newer);
+  remote control needs 0.13.0 or newer on both computers.
 
 ## Separate window (move it anywhere, see-through)
 
@@ -223,7 +240,9 @@ After that, new versions come through **Updates from a colleague**.
 - `src/zone.ts`: a Zone room (seats, moves, draw, room chat). `src/zoneUi.ts`: its screen in the panel.
 - `src/chatView.ts`: the panel (chats list, chat, new group, menus, paste).
 - `src/share.ts` + `media/share/`: screen sharing (the sidebar list, and the Electron windows that send and show
-  the picture with WebRTC; LAN Chess only carries the short setup messages).
+  the picture with WebRTC; LAN Chess only carries the short setup messages). Remote control goes over a WebRTC
+  data channel; `media/share/input.ps1` does the mouse and keys with Windows' SendInput, and is started only
+  after the sharer clicks Allow.
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.

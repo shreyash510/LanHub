@@ -8,6 +8,13 @@ let what = '';
 /** Viewer id → RTCPeerConnection */
 const peers = new Map();
 const names = new Map();
+/** Viewer id → data channel (for remote control). */
+const chans = new Map();
+let isScreen = false;
+/** Who is asking for control right now, and who has it. */
+let asking = null;
+let askTimer = null;
+let controller = null;
 
 function waitIce(pc) {
   return new Promise((resolve) => {
@@ -21,6 +28,71 @@ function waitIce(pc) {
     pc.addEventListener('icegatheringstatechange', done);
     setTimeout(resolve, 2500); // on a local network this is quick
   });
+}
+
+// ── Remote control: only after the sharer clicks Allow, and they can take it back at any time ──
+function tell(id, m) {
+  const ch = chans.get(id);
+  if (ch && ch.readyState === 'open') ch.send(JSON.stringify(m));
+}
+function layout() {
+  $('ask').classList.toggle('hidden', !asking);
+  $('ctl').classList.toggle('hidden', !controller);
+  window.share.barHeight(asking || controller ? 160 : 112);
+}
+function onAsk(from) {
+  if (!isScreen) return tell(from, { t: 'control', on: false, why: 'window' });
+  if (controller === from) return tell(from, { t: 'control', on: true });
+  if (asking || controller) return tell(from, { t: 'control', on: false, why: 'busy' });
+  asking = from;
+  $('askText').textContent = (names.get(from) || 'Someone') + ' wants to control your screen.';
+  layout();
+  clearTimeout(askTimer);
+  askTimer = setTimeout(() => answer(false), 30000); // no answer = no
+}
+function answer(yes) {
+  clearTimeout(askTimer);
+  const id = asking;
+  asking = null;
+  if (!id) return layout();
+  if (yes && peers.has(id)) {
+    controller = id;
+    $('ctlText').textContent = '🖱 ' + (names.get(id) || 'Someone') + ' is controlling your screen. (Ctrl+Alt+Esc)';
+    window.share.control(true);
+  }
+  tell(id, { t: 'control', on: !!yes && controller === id });
+  layout();
+}
+function takeBack() {
+  if (!controller) return;
+  const id = controller;
+  controller = null;
+  window.share.control(false);
+  tell(id, { t: 'control', on: false, why: 'back' });
+  layout();
+}
+function onChannel(from, ch) {
+  chans.set(from, ch);
+  ch.onmessage = (e) => {
+    let m;
+    try {
+      m = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'ask') onAsk(from);
+    else if (m.t === 'release') {
+      if (controller === from) takeBack();
+      else if (asking === from) answer(false);
+    } else if (controller === from && stream) window.share.input(m);
+  };
+}
+/** A viewer left: they lose control, and their question is dropped. */
+function gone(id) {
+  chans.delete(id);
+  if (controller === id) takeBack();
+  if (asking === id) answer(false);
 }
 
 function showWatchers() {
@@ -79,6 +151,8 @@ async function start(s) {
     track.contentHint = 'detail'; // sharp text over smooth motion
     track.onended = stop; // the shared window was closed
   }
+  isScreen = !!s.screen;
+  window.share.chosen({ screen: isScreen, displayId: s.displayId });
   what = s.screen ? 'your screen' : s.name;
   $('what').textContent = 'Sharing ' + what;
   $('pick').classList.add('hidden');
@@ -90,14 +164,17 @@ async function start(s) {
 async function onOffer(from, sdp, name) {
   if (!stream) return;
   peers.get(from)?.close();
+  gone(from);
   const pc = new RTCPeerConnection({ iceServers: [] });
   peers.set(from, pc);
+  pc.ondatachannel = (e) => onChannel(from, e.channel);
   names.set(from, name || names.get(from));
   for (const t of stream.getTracks()) pc.addTrack(t, stream);
   pc.onconnectionstatechange = () => {
     if (['failed', 'closed', 'disconnected'].includes(pc.connectionState) && peers.get(from) === pc) {
       if (pc.connectionState !== 'disconnected') {
         peers.delete(from);
+        gone(from);
         showWatchers();
       }
     }
@@ -118,6 +195,8 @@ async function onOffer(from, sdp, name) {
 }
 
 function stop() {
+  takeBack();
+  if (asking) answer(false);
   for (const pc of peers.values()) pc.close();
   peers.clear();
   if (stream) for (const t of stream.getTracks()) t.stop();
@@ -131,9 +210,14 @@ window.share.on((m) => {
   else if (m.type === 'bye') {
     peers.get(m.from)?.close();
     peers.delete(m.from);
+    gone(m.from);
     showWatchers();
   } else if (m.type === 'stop') stop();
+  else if (m.type === 'takeBack') takeBack();
 });
 $('cancel').onclick = () => window.close();
 $('stop').onclick = stop;
+$('allow').onclick = () => answer(true);
+$('deny').onclick = () => answer(false);
+$('takeBack').onclick = takeBack;
 listSources();

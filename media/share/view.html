@@ -7,16 +7,28 @@
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #ccc; font: 13px "Segoe UI", system-ui, sans-serif; overflow: hidden; }
   video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  body.control video { cursor: default; outline: 2px solid #e5484d; outline-offset: -2px; }
   #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
          font-size: 15px; pointer-events: none; }
   #msg:empty { display: none; }
-  #tip { position: absolute; top: 8px; right: 10px; font-size: 11px; opacity: .55; background: rgba(0,0,0,.5); padding: 2px 8px; border-radius: 10px; }
+  #tools { position: absolute; top: 8px; right: 10px; display: flex; gap: 6px; align-items: center; opacity: .35; transition: opacity .15s; }
+  #tools:hover, body.control #tools, body.asking #tools { opacity: 1; }
+  #tools button { font: inherit; font-size: 12px; border: none; border-radius: 12px; padding: 3px 10px; cursor: pointer; background: rgba(40,40,40,.85); color: #fff; }
+  #tools button:hover { background: rgba(70,70,70,.95); }
+  #tools button:disabled { opacity: .6; cursor: default; }
+  #tools button.on { background: #c42b1c; }
+  #note { font-size: 11px; background: rgba(0,0,0,.6); padding: 3px 8px; border-radius: 10px; }
+  #note:empty { display: none; }
 </style>
 </head>
 <body>
   <video id="v" autoplay playsinline muted></video>
   <div id="msg">Connecting…</div>
-  <div id="tip">Double-click for full screen</div>
+  <div id="tools">
+    <span id="note"></span>
+    <button id="ctl" title="Ask to use your mouse and keyboard on their screen">🖱 Ask for control</button>
+    <button id="full" title="Full screen (or double-click the picture)">⛶</button>
+  </div>
   <script src="view.js"></script>
 </body>
 </html>
