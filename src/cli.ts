@@ -1,0 +1,254 @@
+import * as fs from 'fs';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+import { ensureElectron } from './electronRuntime';
+import { FileState } from './fileState';
+import { createMediaCore } from './media/core';
+import { ChatNode, cleanName, DEFAULT_PORT } from './node';
+import { PIN_KEY, PinLock, SecretStore } from './pinLock';
+import { TermCore } from './termCore';
+import { CLI_FILE, CliInfo, PIN_FILE, PinAsk, readLines, send, TermHost, ToCli } from './termHost';
+
+/**
+ * vschat: LAN Chess's cmd screen in any cmd window (type "vschat").
+ *
+ * - LAN Chess already running (in VS Code, or in another vschat window): connect to it, and it
+ *   runs the screen (termHost.ts). Nothing runs twice.
+ * - Not running: run LAN Chess right here, with the same chats (store.json), the same name and
+ *   the same PIN. Other vschat windows then connect to this one.
+ *
+ * Started by vschat.cmd, which the extension writes (vschat.ts). It runs VS Code's own Code.exe as
+ * Node (ELECTRON_RUN_AS_NODE), so nothing else needs to be installed.
+ */
+
+const extDir = path.join(__dirname, '..');
+
+function args() {
+  const a = process.argv.slice(2);
+  const get = (name: string) => {
+    const i = a.indexOf(name);
+    return i >= 0 ? a[i + 1] : undefined;
+  };
+  return {
+    data: get('--data') ?? path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Code', 'User', 'globalStorage', 'turbosoft.vscode-chess'),
+    port: Number(get('--port')) || DEFAULT_PORT,
+    help: a.includes('--help') || a.includes('/?'),
+  };
+}
+
+const stdin = process.stdin;
+const stdout = process.stdout;
+
+function rawOn() {
+  stdin.setRawMode?.(true);
+  stdin.setEncoding('utf8');
+  stdin.resume();
+}
+
+function quit(text?: string, code = 0) {
+  try {
+    stdin.setRawMode?.(false);
+  } catch {
+    /* already gone */
+  }
+  stdout.write('\x1b[0m' + (text ? `\r\n${text}\r\n` : '\r\n'));
+  process.exit(code);
+}
+
+// ── Connect to LAN Chess that is already running ──
+
+function readInfo(dataDir: string): CliInfo | undefined {
+  try {
+    const i = JSON.parse(fs.readFileSync(path.join(dataDir, CLI_FILE), 'utf8')) as CliInfo;
+    return typeof i.pipe === 'string' && typeof i.key === 'string' ? i : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Resolves false if nothing answers (LAN Chess is not running). Otherwise it never resolves: vschat runs until it quits. */
+function attach(info: CliInfo): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect(info.pipe);
+    let up = false;
+    socket.once('error', () => {
+      if (!up) resolve(false);
+    });
+    socket.setTimeout(3000, () => {
+      if (!up) socket.destroy();
+    });
+    socket.once('connect', () => {
+      up = true;
+      socket.setTimeout(0);
+      send(socket, { t: 'hello', key: info.key, cols: stdout.columns, cwd: process.cwd() });
+      rawOn();
+      stdin.on('data', (d: string) => send(socket, { t: 'in', d }));
+      stdout.on('resize', () => send(socket, { t: 'cols', n: stdout.columns }));
+      let byeText: string | undefined;
+      readLines(socket, (m) => {
+        const msg = m as ToCli;
+        if (msg?.t === 'out' && typeof msg.d === 'string') stdout.write(msg.d);
+        else if (msg?.t === 'bye') byeText = typeof msg.text === 'string' ? msg.text : undefined;
+      });
+      socket.on('close', () => quit(byeText));
+    });
+  });
+}
+
+// ── Run LAN Chess here ──
+
+/** The PIN that VS Code keeps a copy of (pin.json); vschat only reads it. */
+function pinSecrets(dataDir: string): SecretStore {
+  const file = path.join(dataDir, PIN_FILE);
+  return {
+    get: async (key) => {
+      if (key !== PIN_KEY) return undefined;
+      try {
+        const v = (JSON.parse(fs.readFileSync(file, 'utf8')) as { pin?: unknown }).pin;
+        return typeof v === 'string' ? v : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    store: async () => undefined,
+    delete: async () => undefined,
+  };
+}
+
+function myName(dataDir: string): string {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(dataDir, 'store.json'), 'utf8')) as { me?: { name?: unknown } };
+    if (typeof s.me?.name === 'string' && s.me.name.trim()) return cleanName(s.me.name);
+  } catch {
+    /* first time */
+  }
+  return cleanName(os.userInfo().username);
+}
+
+async function standalone(dataDir: string, port: number) {
+  let version = '0.0.0';
+  try {
+    version = String(JSON.parse(fs.readFileSync(path.join(extDir, 'package.json'), 'utf8')).version);
+  } catch {
+    /* unknown */
+  }
+  const chat = new ChatNode({ dataDir, name: myName(dataDir), port, discoveryPort: port + 1, version });
+  const error = await chat.start();
+  if (error) {
+    return quit(
+      /already open|EADDRINUSE/.test(error)
+        ? 'LAN Chess is already running on this computer (in VS Code or another vschat), but vschat cannot reach it.\r\n' +
+            'Update LAN Chess in VS Code and Reload Window, or close the other one, then type vschat again.'
+        : error,
+      1
+    );
+  }
+
+  const lock = new PinLock(pinSecrets(dataDir), new FileState(path.join(dataDir, 'cli-state.json')));
+  await lock.init();
+
+  let core: TermCore | undefined;
+  let electronNote = 0;
+  const media = createMediaCore({
+    extensionPath: extDir,
+    store: new FileState(path.join(dataDir, 'media.json')),
+    findElectron: async () => {
+      try {
+        return await ensureElectron(
+          extDir,
+          path.join(dataDir, 'electron'),
+          (message, percent) => {
+            // The first time only: the player is downloaded once.
+            if (Date.now() - electronNote > 3000) {
+              electronNote = Date.now();
+              core?.notice(`setting up the player (one time): ${message}${percent !== undefined ? ` ${Math.round(percent)}%` : ''}`);
+            }
+          },
+          [path.join(path.dirname(dataDir), 'turbosoft.vscode-media')]
+        );
+      } catch (e) {
+        core?.notice(`could not set up the player (${(e as Error).message}). Check the internet connection.`);
+        return undefined;
+      }
+    },
+    log: { append: () => undefined, appendLine: () => undefined },
+    isLocked: () => !lock.isUnlocked(),
+    onError: (message) => core?.notice(message),
+  });
+
+  // Other vschat windows connect to this one.
+  const host = new TermHost(chat, dataDir, {
+    media: () => media.text,
+    isLocked: () => !lock.isUnlocked(),
+    unlock: (pin) => lock.unlock(pin),
+    changed: () => undefined,
+  });
+  await host.start('vschat');
+
+  let closing = false;
+  const close = (text?: string) => {
+    if (closing) return;
+    closing = true;
+    core?.end();
+    host.stop();
+    media.dispose();
+    chat.stop();
+    // Let "gone" reach the network before leaving.
+    setTimeout(() => quit(text), 200);
+  };
+  process.on('SIGHUP', () => close()); // the window was closed
+  process.on('SIGBREAK', () => close());
+
+  let timer: NodeJS.Timeout | undefined;
+  const update = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (core && core.mode === 'chat' && core.key) chat.markRead(core.key);
+      core?.refresh();
+      host.refresh();
+    }, 60);
+  };
+  chat.on('changed', update);
+
+  const begin = () => {
+    core = new TermCore(chat, () => media.text, {
+      write: (s) => stdout.write(s),
+      cwdPath: () => process.cwd(),
+      exit: () => close(),
+      clearFirst: true,
+    });
+    core.setColumns(stdout.columns || 80);
+    stdout.on('resize', () => core?.setColumns(stdout.columns || 80));
+    core.begin(chat.chats()[0]?.key);
+  };
+
+  rawOn();
+  if (lock.isUnlocked()) {
+    begin();
+    stdin.on('data', (d: string) => core?.input(d));
+  } else {
+    stdout.write('\x1b[2J\x1b[3J\x1b[H');
+    const ask = new PinAsk((s) => stdout.write(s), (pin) => lock.unlock(pin), begin, () => close());
+    ask.start();
+    stdin.on('data', (d: string) => (core ? core.input(d) : ask.input(d)));
+  }
+}
+
+async function main() {
+  const a = args();
+  if (a.help) {
+    stdout.write('vschat: LAN Chess chat in this window. Type /help inside for the commands, /exit to close.\n');
+    return;
+  }
+  if (!stdin.isTTY || !stdout.isTTY) {
+    process.stderr.write('vschat needs a cmd or terminal window.\n');
+    process.exitCode = 1;
+    return;
+  }
+  const info = readInfo(a.data);
+  if (info && (await attach(info))) return;
+  await standalone(a.data, a.port);
+}
+
+void main().catch((e) => quit(`vschat: ${(e as Error).message}`, 1));

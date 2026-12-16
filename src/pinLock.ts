@@ -22,7 +22,7 @@ export type LockState = 'off' | 'locked' | 'unlocked';
 
 export type UnlockResult = { ok: true } | { ok: false; retryAfterMs: number; attemptsLeft?: number };
 
-const PIN_KEY = 'lanChess.pin';
+export const PIN_KEY = 'lanChess.pin';
 const FAIL_KEY = 'lanChess.pinFailures';
 /** Sync mirror of "a PIN is set" (secret storage is async). */
 const ENABLED_KEY = 'lanChess.pinEnabled';

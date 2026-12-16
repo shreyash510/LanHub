@@ -16,6 +16,7 @@ The sidebar has five sections: **Chat** (your chats and groups), **People** (who
 
 Don't want others to see the chat list? Click **👁 Hide** (or **Ctrl+Alt+H**): the chat moves into a terminal named
 **cmd**, where you can also search YouTube and listen. See [Hide](#hide-the-chat-as-a-cmd-terminal).
+Or type **`vschat`** in any cmd window, also with VS Code closed. See [vschat](#vschat-the-chat-in-any-cmd-window).
 
 The first time, Windows may ask about the firewall: allow **Private networks**, or others cannot find you.
 
@@ -247,9 +248,30 @@ C:projects>_            ← type here and press Enter to send
   find nothing until LAN Chess is updated; `/play <link>` keeps working.
 - It is not a real command prompt: `dir` and other commands do nothing (anything without `/` is sent as a message).
 - Settings: `lanChess.hide.terminalName` (default `cmd`, e.g. `powershell`).
+- In VS Code `/exit` is not shown; in [vschat](#vschat-the-chat-in-any-cmd-window) `/show` and `/notes` are not shown.
 - **Prefer a text file look?** Set `lanChess.hide.style` to `tab`: the chat then opens as an editor tab that looks
   like `notes.txt` (name: `lanChess.hide.title`), with `/chats`, `/open`, `/show` and `/help`.
 - Locking LAN Chess closes it.
+
+## vschat (the chat in any cmd window)
+
+Open any **cmd** (or PowerShell) window and type **`vschat`**. The same screen as [Hide](#hide-the-chat-as-a-cmd-terminal)
+opens right there: your chats, and all the `/` commands (`/youtube`, `/play 2`, `/pause`, `/next`, `/skip`, `/chat`,
+`/open`, `/media` …). Music plays sound only. **`/exit`** (or **Ctrl+C** on an empty line) closes it and gives you
+your normal cmd back.
+
+- **VS Code open:** vschat joins the LAN Chess that runs in VS Code. Same chats, same player, nothing runs twice.
+  No pop-ups in VS Code while a vschat window is open.
+- **VS Code closed:** vschat runs LAN Chess by itself, with your same chats, name and PIN. People see you online.
+  Open more vschat windows and they join the first one. When the first one closes, the others close too.
+  (Start VS Code after that one is closed, or VS Code says "LAN Chess is running in a vschat window".)
+- **PIN lock:** if you set a PIN, vschat asks for it (`PIN: ****`). Locking LAN Chess in VS Code closes vschat windows.
+- **Recent and Saved** videos are the same in VS Code and in vschat.
+- **Setup:** nothing to install. The first time LAN Chess starts (0.20.0 or newer), it makes `vschat` and adds it to
+  your PATH. **Open a new cmd window** after that (old windows don't see it yet). Terminals inside VS Code have it
+  at once. It uses VS Code's own program, so VS Code must stay installed.
+- Turn it off with the setting `lanChess.vschat`. It is only for Windows.
+- Not here: screen sharing, the Zone and Streaming (use VS Code for those).
 
 ## Separate window (move it anywhere, see-through)
 
@@ -336,7 +358,7 @@ the network can push a fake update. You can also check by hand: **⚙ → Check 
 - **WSL / Remote-SSH windows:** LAN Chess still runs on your own computer, so people still find you.
 - **Where messages are kept:** only on each person's own computer, in
   `%APPDATA%\Code\User\globalStorage\turbosoft.vscode-chess\` (`store.json` for chats, `files` / `media`
-  for shared files and images). It is a plain file, not encrypted.
+  for shared files and images, `media.json` for Recent and Saved). It is a plain file, not encrypted.
 - **Screen sharing on the network:** the picture uses other ports picked by Windows each time. If watching does not
   start, allow LAN Chess's window (Electron) on **Private networks** in the Windows firewall on the sharer's computer.
 - **Hide it:** **👁 Hide** (Ctrl+Alt+H) shows the chat as a cmd terminal instead of the sidebar. `Ctrl+B` hides the
@@ -375,8 +397,13 @@ After that, new versions come through **Updates from a colleague**.
   after the sharer clicks Allow.
 - `src/media/` + `media/player/`: the Media section (from vscode-media): the sidebar page, Recent/Saved, a small
   local web server for the YouTube player page, and the Electron windows (card, YouTube, browser).
-- `src/hiddenTerm.ts`: Hide, the chat as a cmd terminal (with YouTube search and sound-only play from
-  `src/media/ytSearch.ts`). `src/hidden.ts`: the other Hide style, a plain text editor tab.
+- `src/termCore.ts`: the cmd screen (chat lines, `/` commands, YouTube search and sound-only play from
+  `src/media/ytSearch.ts`), with no VS Code inside. `src/hiddenTerm.ts` shows it as VS Code's Hide terminal.
+  `src/hidden.ts`: the other Hide style, a plain text editor tab.
+- `src/cli.ts`: the `vschat` command. `src/termHost.ts`: the local pipe that lets vschat join a running LAN Chess
+  (key in `cli.json`; the PIN hash is copied to `pin.json`). `src/vschat.ts`: writes `~\.lanchess\bin\vschat.cmd`
+  (runs VS Code's Code.exe as Node) and adds it to the user PATH. `src/media/core.ts`: the player, Recent/Saved
+  (`media.json`) and Next, shared by Media and vschat.
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.

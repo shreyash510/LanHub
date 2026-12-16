@@ -1,10 +1,26 @@
 import { ChildProcess, spawn } from 'child_process';
 import * as path from 'path';
-import * as vscode from 'vscode';
-import { findElectron } from '../chatWindow';
 import { CardSettings, DEFAULT_SETTINGS } from './settings';
 
-/** Launches and talks to the Electron process (floating card + YouTube window + browser). From vscode-media. */
+/** Where the player writes its log lines (VS Code's output channel, or nothing in the vschat command). */
+export interface CardLog {
+  append(s: string): void;
+  appendLine(s: string): void;
+}
+
+export interface CardHandlers {
+  /** A video was opened from the YouTube window. */
+  onPlayedFromHome?: (watchUrl: string) => void;
+  /** The card's bookmark button was clicked. */
+  onToggleSave?: (watchUrl: string) => void;
+  /** The player could not start. */
+  onError?: (message: string) => void;
+}
+
+/**
+ * Launches and talks to the Electron process (floating card + YouTube window + browser). From vscode-media.
+ * No VS Code in here, so the vschat command (cli.ts) can play music too.
+ */
 export class FloatingCard {
   private proc?: ChildProcess;
   /** Set while Electron is being located/downloaded and started. */
@@ -14,15 +30,10 @@ export class FloatingCard {
 
   constructor(
     private readonly extensionPath: string,
-    /** Where a downloaded Electron runtime is kept (extension global storage). */
-    private readonly storagePath: string,
-    private readonly log: vscode.OutputChannel,
-    private readonly handlers: {
-      /** A video was opened from the YouTube window. */
-      onPlayedFromHome?: (watchUrl: string) => void;
-      /** The card's bookmark button was clicked. */
-      onToggleSave?: (watchUrl: string) => void;
-    } = {},
+    /** Finds Electron: the same copy LAN Chess uses for its other windows (downloaded once if needed). */
+    private readonly findElectron: () => Promise<string | undefined>,
+    private readonly log: CardLog,
+    private readonly handlers: CardHandlers = {},
   ) {}
 
   /** `hidden`: sound only, the card window stays out of sight (LAN Chess cmd terminal). */
@@ -139,13 +150,8 @@ export class FloatingCard {
     return this.starting;
   }
 
-  /** Finds Electron: the same copy LAN Chess uses for its other windows (downloaded once if needed). */
-  private electronBinary(): Promise<string | undefined> {
-    return findElectron(this.extensionPath, this.storagePath);
-  }
-
   private async launch(firstUrl?: string, hidden = false): Promise<ChildProcess | undefined> {
-    const exe = await this.electronBinary();
+    const exe = await this.findElectron();
     if (!exe) {
       return undefined;
     }
@@ -179,7 +185,7 @@ export class FloatingCard {
     proc.stderr?.on('data', (d) => this.log.append(String(d)));
     proc.on('error', (err) => {
       this.log.appendLine(`[ext] failed to start player: ${err.message}`);
-      void vscode.window.showErrorMessage(`LAN Chess Media: could not open the player (${err.message})`);
+      this.handlers.onError?.(`LAN Chess Media: could not open the player (${err.message})`);
     });
     proc.on('exit', (code) => {
       this.log.appendLine(`[ext] player exited (${code})`);

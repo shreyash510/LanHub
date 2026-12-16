@@ -13,7 +13,9 @@ import { Streaming } from './stream';
 import { setupMedia } from './media';
 import { HiddenChat } from './hidden';
 import { HiddenTerminal } from './hiddenTerm';
-import { isValidPin, PinLock } from './pinLock';
+import { isValidPin, PIN_KEY, PinLock, SecretStore } from './pinLock';
+import { PIN_FILE, runningIn, TermHost } from './termHost';
+import { installVschat } from './vschat';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
 const NAME_KEY = 'lanChess.name';
@@ -44,8 +46,33 @@ export async function activate(context: vscode.ExtensionContext) {
   node = chat;
 
   // Optional PIN lock: off until the user sets a PIN (⚙ → PIN lock).
-  const lock = new PinLock(context.secrets, state);
+  // The PIN (a salted hash) is also copied to pin.json, so the vschat command asks for the same PIN
+  // when VS Code is not running (it cannot read VS Code's secret storage).
+  const pinFile = path.join(dataDir, PIN_FILE);
+  const mirrorPin = (v: string | undefined) => {
+    try {
+      if (v) {
+        fs.mkdirSync(dataDir, { recursive: true });
+        fs.writeFileSync(pinFile, JSON.stringify({ pin: v }));
+      } else fs.rmSync(pinFile, { force: true });
+    } catch {
+      /* vschat then runs without asking; VS Code itself is still locked */
+    }
+  };
+  const secrets: SecretStore = {
+    get: (k) => context.secrets.get(k),
+    store: async (k, v) => {
+      await context.secrets.store(k, v);
+      if (k === PIN_KEY) mirrorPin(v);
+    },
+    delete: async (k) => {
+      await context.secrets.delete(k);
+      if (k === PIN_KEY) mirrorPin(undefined);
+    },
+  };
+  const lock = new PinLock(secrets, state);
   await lock.init();
+  mirrorPin(await context.secrets.get(PIN_KEY));
   const unlocked = () => lock.isUnlocked();
   /** Last time the user used the chat (for auto-lock). */
   let lastActive = Date.now();
@@ -249,7 +276,19 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   });
   context.subscriptions.push({ dispose: () => hiddenTerm.close() });
-  const hiddenOpen = () => hidden.isOpen || hiddenTerm.isOpen;
+  // vschat: the same cmd screen in any cmd window outside VS Code (it connects here).
+  const termHost = new TermHost(chat, dataDir, {
+    media: () => media.text,
+    isLocked: () => !unlocked(),
+    unlock: async (pin) => {
+      const r = await lock.unlock(pin);
+      if (r.ok) lastActive = Date.now();
+      return r;
+    },
+    changed: () => update(),
+  });
+  context.subscriptions.push({ dispose: () => termHost.stop() });
+  const hiddenOpen = () => hidden.isOpen || hiddenTerm.isOpen || termHost.count > 0;
 
   // Windows taskbar: flash + red count on the VS Code icon.
   const taskbar = new Taskbar(
@@ -366,6 +405,7 @@ export async function activate(context: vscode.ExtensionContext) {
       if (hiddenTerm.looking && hiddenTerm.chatKey) chat.markRead(hiddenTerm.chatKey);
       hidden.refresh();
       hiddenTerm.refresh();
+      termHost.refresh();
       checkZone();
       view.update();
       const list = chat.contacts();
@@ -698,6 +738,7 @@ export async function activate(context: vscode.ExtensionContext) {
       // Locked: close the open chat, so nothing shows behind the lock.
       hidden.close();
       hiddenTerm.close();
+      termHost.closeAll('LAN Chess is locked. Type vschat to unlock it with your PIN.');
       openKey = undefined;
       zoneOpen = false;
     }
@@ -1067,6 +1108,11 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   startError = await chat.start();
+  if (!startError) await termHost.start('vscode');
+  else if (runningIn(dataDir) === 'vschat') {
+    startError = 'LAN Chess is running in a vschat window. Type /exit there, then Reload Window to chat here.';
+  }
+  if (config().get<boolean>('vschat', true)) installVschat(context, dataDir, port, (s) => console.log(`LAN Chess: ${s}`));
   update();
 }
 
