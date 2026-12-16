@@ -8,7 +8,7 @@ import { searchYouTube, YtVideo } from './ytSearch';
 import { providers, resolve } from './providers/registry';
 import { cardUrl, PlayerServer } from './server';
 import { CardSettings, DEFAULT_SETTINGS, normalizeSettings, SECTION } from './settings';
-import { SidebarProvider } from './sidebar';
+import { SidebarProvider, StreamDeps } from './sidebar';
 
 /**
  * The Media section (brought over from vscode-media): play YouTube in a small
@@ -51,7 +51,7 @@ export type NextResult = { title: string; at: number } | { error: string };
 export function setupMedia(
   context: vscode.ExtensionContext,
   storageDir: string,
-  hooks: { isLocked: () => boolean; openLock: () => void }
+  hooks: { isLocked: () => boolean; openLock: () => void; stream?: StreamDeps }
 ): Media {
   const log = vscode.window.createOutputChannel('LAN Chess Media');
   const server = new PlayerServer(path.join(context.extensionPath, 'media', 'player'));
@@ -210,6 +210,7 @@ export function setupMedia(
     },
     openHome,
     openBrowser,
+    stream: hooks.stream,
   });
 
   // Next and Skip at the bottom, only while something plays.

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { History, HistoryEntry } from './history';
 import { CardSettings, DEFAULT_SETTINGS, normalizeSettings } from './settings';
+import type { StreamState } from '../stream';
 
 type FromView =
   | { type: 'ready' }
@@ -15,7 +16,23 @@ type FromView =
   | { type: 'resetSettings' }
   | { type: 'openHome' }
   | { type: 'openBrowser' }
-  | { type: 'openLock' };
+  | { type: 'openLock' }
+  | { type: 'streamStart'; title: string }
+  | { type: 'streamStop' }
+  | { type: 'streamJoin'; id: string }
+  | { type: 'streamLeave' }
+  | { type: 'streamVolume'; v: number };
+
+/** Streaming (sound rooms), from src/stream.ts. */
+export interface StreamDeps {
+  state(): StreamState;
+  start(title: string): Promise<void>;
+  stop(): void;
+  join(id: string): Promise<void>;
+  leave(): void;
+  setVolume(v: number): Promise<void>;
+  onDidChange: (cb: () => void) => unknown;
+}
 
 /** Messages allowed while the extension is locked. Everything else is ignored. */
 const ALLOWED_WHILE_LOCKED = new Set(['ready', 'openLock']);
@@ -44,6 +61,7 @@ export interface SidebarDeps {
   openHome: () => Promise<void>;
   /** Opens the general browser window. */
   openBrowser: () => Promise<void>;
+  stream?: StreamDeps;
 }
 
 /** The Media section: URL box, Open YouTube, Open Browser, Recent, Saved, appearance. (From vscode-media.) */
@@ -55,6 +73,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     // Recent shows a "saved" marker, so both lists refresh on either change.
     deps.history.onDidChange(() => this.postLists());
     deps.saved.onDidChange(() => this.postLists());
+    deps.stream?.onDidChange(() => this.postStream());
   }
 
   /** Call when LAN Chess locks or unlocks. */
@@ -69,7 +88,13 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     if (state !== 'locked') {
       this.postLists();
       this.refreshSettings();
+      this.postStream();
     }
+  }
+
+  private postStream() {
+    if (this.deps.isLocked() || !this.deps.stream) return;
+    this.post({ type: 'stream', state: this.deps.stream.state() });
   }
 
   /** Opens/closes the Appearance section (title-bar gear). */
@@ -145,6 +170,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
           break;
         case 'openBrowser':
           await this.deps.openBrowser();
+          break;
+        case 'streamStart':
+          await this.deps.stream?.start(String(msg.title ?? '').slice(0, 60));
+          break;
+        case 'streamStop':
+          this.deps.stream?.stop();
+          break;
+        case 'streamJoin':
+          await this.deps.stream?.join(String(msg.id ?? ''));
+          break;
+        case 'streamLeave':
+          this.deps.stream?.leave();
+          break;
+        case 'streamVolume':
+          await this.deps.stream?.setVolume(Number(msg.v));
           break;
       }
     });
@@ -246,6 +286,22 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   #pin-msg { min-height: 1.2em; font-size: 12px; }
   #pin-msg.bad { color: var(--vscode-errorForeground); }
   #lock .primary { width: 140px; flex: none; }
+  .sform { flex-direction: row; gap: 6px; }
+  .sform input { flex: 1; min-width: 0; }
+  .sform .primary { flex: none; }
+  .shint { margin: 4px 0 6px; }
+  .live { margin: 4px 0 8px; padding: 6px 8px; border-radius: 4px; display: flex; flex-direction: column; gap: 4px;
+          background: var(--vscode-sideBarSectionHeader-background, rgba(128,128,128,.1));
+          border: 1px solid var(--vscode-widget-border, transparent); }
+  .live .top { display: flex; align-items: center; gap: 6px; }
+  .live .top b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .live .sub { font-size: 11px; opacity: .75; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--vscode-errorForeground); animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .3; } }
+  li.room { cursor: default; }
+  li.room .ico { width: 22px; text-align: center; flex: none; font-size: 15px; }
+  li.room button { flex: none; }
+  li.room.on { background: var(--vscode-list-inactiveSelectionBackground); }
 </style>
 </head>
 <body>
@@ -268,6 +324,33 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   <div class="buttons" id="sites">
     <button class="secondary" id="home" title="Browse youtube.com — no sign-in needed.">Open YouTube</button>
     <button class="secondary" id="browser" title="A small browser: search Google or open any website.">Open Browser</button>
+  </div>
+
+  <h3 id="streamHead" class="toggle" role="button" tabindex="0" title="Sound rooms: listen together on the network" aria-expanded="true">
+    <span class="g">Streaming <span id="stream-count" class="empty"></span></span>
+    <span class="chev" id="streamChev">▾</span>
+  </h3>
+  <div id="streamBox">
+    <div id="hostForm">
+      <form id="sform" class="sform">
+        <input id="sname" type="text" maxlength="60" placeholder="Room name, like Lo-fi music" autocomplete="off" spellcheck="false">
+        <button class="primary" type="submit" title="Everyone on the network can join and hear the sound of this computer">Start a room</button>
+      </form>
+      <div class="empty shint">Everyone on your network can join and hear <b>all</b> the sound of this computer (never the screen).</div>
+    </div>
+    <div id="hosting" class="live" hidden>
+      <div class="top"><span class="dot"></span><b id="htitle"></b><button class="secondary" id="sstop" title="Close the room: nobody hears it any more">Stop</button></div>
+      <div class="sub" id="hwho"></div>
+    </div>
+    <ul id="rooms"></ul>
+    <div class="empty" id="rooms-empty">No rooms right now. When someone starts one, it shows here.</div>
+    <div id="listenBox" class="live" hidden>
+      <div class="sub" id="lstate"></div>
+      <div class="row" style="margin:2px 0 0">
+        <label for="vol"><span>Volume</span><span id="vol-val"></span></label>
+        <input id="vol" type="range" min="0" max="100" step="5" value="80">
+      </div>
+    </div>
   </div>
 
   <h3 id="gear" class="toggle" role="button" tabindex="0" title="Appearance settings" aria-expanded="false">
@@ -368,6 +451,73 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   $('recentHead').onkeydown = (e) => { if (e.target === $('recentHead') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showRecent($('recentBox').hidden); } };
   $('clear').addEventListener('click', (e) => e.stopPropagation());
 
+  // ---- Streaming: sound rooms (open by default; folding is remembered) ----
+  const showStream = (open) => {
+    $('streamBox').hidden = !open;
+    $('streamHead').classList.toggle('on', !open);
+    $('streamHead').setAttribute('aria-expanded', String(open));
+    $('streamChev').textContent = open ? '▾' : '▸';
+    vscode.setState({ ...(vscode.getState() || {}), streamClosed: !open });
+  };
+  showStream(!state.streamClosed);
+  $('streamHead').onclick = () => showStream($('streamBox').hidden);
+  $('streamHead').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showStream($('streamBox').hidden); } };
+  $('sform').addEventListener('submit', (e) => {
+    e.preventDefault();
+    vscode.postMessage({ type: 'streamStart', title: $('sname').value.trim() });
+  });
+  $('sstop').onclick = () => vscode.postMessage({ type: 'streamStop' });
+  let volTimer = 0;
+  $('vol').addEventListener('input', () => {
+    $('vol-val').textContent = $('vol').value + '%';
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => vscode.postMessage({ type: 'streamVolume', v: Number($('vol').value) }), 80);
+  });
+  const LISTEN_TEXT = {
+    connecting: 'Connecting…',
+    on: '🎧 Listening',
+    quiet: '🎧 Listening (no sound right now)',
+    lost: 'The connection was lost. Click Listen again.',
+    full: 'The room is full.',
+  };
+  function renderStream(s) {
+    const h = s.hosting;
+    $('hostForm').hidden = !!h;
+    $('hosting').hidden = !h;
+    if (h) {
+      $('htitle').textContent = h.starting ? 'Opening your room…' : h.title;
+      $('hwho').textContent = h.starting ? '' : h.listeners.length
+        ? h.listeners.length + ' listening: ' + h.listeners.join(', ')
+        : 'Room open. Nobody listening yet. Everything this computer plays goes to the listeners.';
+    }
+    $('rooms').textContent = '';
+    for (const r of s.rooms) {
+      const li = document.createElement('li');
+      li.className = 'room' + (r.listening ? ' on' : '');
+      li.title = r.name + "'s room: " + r.title;
+      const ico = document.createElement('span'); ico.className = 'ico'; ico.textContent = r.listening ? '🎧' : '🔊';
+      const text = document.createElement('div'); text.className = 'text';
+      const t = document.createElement('div'); t.className = 'title'; t.textContent = r.title;
+      const sub = document.createElement('div'); sub.className = 'sub';
+      sub.textContent = r.name + ' · ' + (r.n ? r.n + ' listening' : 'nobody listening yet');
+      text.append(t, sub);
+      const b = document.createElement('button');
+      b.className = r.listening ? 'secondary' : 'primary';
+      b.textContent = r.listening ? 'Leave' : 'Listen';
+      b.onclick = () => vscode.postMessage(r.listening ? { type: 'streamLeave' } : { type: 'streamJoin', id: r.id });
+      li.append(ico, text, b);
+      $('rooms').append(li);
+    }
+    $('rooms-empty').hidden = s.rooms.length > 0;
+    $('stream-count').textContent = s.rooms.length ? String(s.rooms.length) : '';
+    $('listenBox').hidden = !s.listen;
+    if (s.listen) $('lstate').textContent = LISTEN_TEXT[s.listen.state] || '';
+    if (document.activeElement !== $('vol')) {
+      $('vol').value = s.volume;
+      $('vol-val').textContent = s.volume + '%';
+    }
+  }
+
   const readSettings = () => ({
     transparency: Number($('transparency').value),
     darkness: Number($('darkness').value),
@@ -459,6 +609,8 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     } else if (data.type === 'toggleSettings') {
       showSettings($('settings').hidden);
       if (!$('settings').hidden) $('gear').scrollIntoView({ block: 'nearest' });
+    } else if (data.type === 'stream') {
+      renderStream(data.state);
     } else if (data.type === 'lockState') {
       renderLock(data);
     }
@@ -469,6 +621,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     // Remove anything private from the page while locked.
     $('recent').textContent = '';
     $('saved').textContent = '';
+    $('rooms').textContent = '';
+    $('hwho').textContent = '';
+    $('htitle').textContent = '';
     $('url').value = '';
     setMsg('');
   }

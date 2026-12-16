@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('share', {
   /** Screens and windows that can be shared. */
   sources: () => ipcRenderer.invoke('sources'),
+  /** Streaming: the screen to take the computer's sound from. */
+  screenId: () => ipcRenderer.invoke('screenId'),
   /** Make the sharer window a small bar. */
   compact: () => ipcRenderer.send('compact'),
   /** Remember what was picked (only a whole screen can be controlled). */

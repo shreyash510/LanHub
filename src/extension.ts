@@ -9,6 +9,7 @@ import { Taskbar } from './taskbar';
 import { ChatWindow, themeCss } from './chatWindow';
 import { ZoneTree } from './zoneTree';
 import { Sharing, SharingTree } from './share';
+import { Streaming } from './stream';
 import { setupMedia } from './media';
 import { HiddenChat } from './hidden';
 import { HiddenTerminal } from './hiddenTerm';
@@ -178,6 +179,12 @@ export async function activate(context: vscode.ExtensionContext) {
     canShowNames: () => unlocked(),
     notificationsOn: () => config().get<string>('notifications', 'whenHidden') !== 'off',
   });
+  // ── Streaming: sound rooms anyone on the network can listen to (shown in Media) ──
+  const streaming = new Streaming(chat, context.extensionPath, dataDir, context.globalState, {
+    canShowNames: () => unlocked(),
+    notificationsOn: () => config().get<string>('notifications', 'whenHidden') !== 'off' && !hiddenOpen(),
+  });
+  context.subscriptions.push(streaming);
   const sharingTree = new SharingTree(sharing, (id) => chat.nameOf(id));
   context.subscriptions.push(sharing, sharingTree);
   const shareStart = async () => {
@@ -667,12 +674,25 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
   };
   // ── Media: videos in a floating card, YouTube and a small browser (from vscode-media) ──
-  const media = setupMedia(context, dataDir, { isLocked: () => !unlocked(), openLock: () => view.reveal() });
+  const media = setupMedia(context, dataDir, {
+    isLocked: () => !unlocked(),
+    openLock: () => view.reveal(),
+    stream: {
+      state: () => streaming.state(),
+      start: (title) => streaming.start(title),
+      stop: () => streaming.stop(),
+      join: (id) => streaming.join(id),
+      leave: () => streaming.leave(),
+      setVolume: (v) => streaming.setVolume(v),
+      onDidChange: (cb) => streaming.onDidChange(cb),
+    },
+  });
   context.subscriptions.push({ dispose: () => media.dispose() });
 
   lock.onDidChange(() => {
     syncLockContext();
     media.lockChanged(!unlocked(), autoLocking ? 'auto' : 'user');
+    streaming.lockChanged(!unlocked(), autoLocking ? 'auto' : 'user');
     autoLocking = false;
     if (!unlocked()) {
       // Locked: close the open chat, so nothing shows behind the lock.

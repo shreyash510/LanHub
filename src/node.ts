@@ -203,6 +203,8 @@ type Wire =
   | { t: 'share'; on: boolean; title?: string }
   /** Screen sharing: setting up the video link (WebRTC offer / answer / bye). */
   | { t: 'sig'; data: unknown }
+  /** Streaming: 'I have a sound room open, anyone may listen' (repeated while it lasts) or 'it closed'. */
+  | { t: 'sroom'; on: boolean; title?: string; n?: number }
   | { t: 'ping' };
 
 type Announce = { t: 'here' | 'gone'; p: string; id: string; name: string; port: number; v?: string; u?: string };
@@ -249,6 +251,8 @@ export interface NodeEvents {
   share: [from: string, on: boolean, title: string];
   /** A screen-sharing setup message from someone. */
   sig: [from: string, data: unknown];
+  /** Streaming: someone's sound room is open (with how many listen), or it closed. */
+  sroom: [from: string, on: boolean, title: string, n: number];
   /** Someone reacted to a message ("" = took the reaction away). */
   reaction: [key: string, msg: Msg, from: string, emoji: string];
 }
@@ -779,6 +783,17 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       case 'sig':
         if (msg.data && typeof msg.data === 'object' && JSON.stringify(msg.data).length < 200_000) this.emit('sig', peer, msg.data);
         break;
+      case 'sroom': {
+        const n = Number(msg.n);
+        this.emit(
+          'sroom',
+          peer,
+          msg.on === true,
+          cleanText(msg.title).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60),
+          Number.isInteger(n) && n >= 0 && n < 1000 ? n : 0
+        );
+        break;
+      }
       case 'typing':
         this.onTyping(peer, String(msg.to), msg.on === true);
         break;
@@ -1162,6 +1177,15 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       const conn = this.conns.get(id);
       if (conn) write(conn.socket, { t: 'share', on, title });
       else if (on) this.connectTo(id);
+    }
+  }
+
+  /** Streaming: tell everyone online that my sound room is open (with how many listen), or that it closed. */
+  sendStreamRoom(on: boolean, title: string, listeners: number) {
+    for (const id of Object.keys(this.store.contacts)) {
+      const conn = this.conns.get(id);
+      if (conn) write(conn.socket, { t: 'sroom', on, title, n: listeners });
+      else if (on && this.isOnline(id)) this.connectTo(id);
     }
   }
 

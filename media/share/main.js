@@ -1,6 +1,8 @@
 // LAN Chess screen sharing: one small Electron app, started by the extension (src/share.ts).
 //   main.js send            → the sharer: pick a screen or window, then a small "Sharing — Stop" bar
 //   main.js view <title>    → a viewer: shows someone's screen
+//   main.js stream          → Streaming: a hidden window that sends this computer's sound to listeners
+//   main.js listen <volume> → Streaming: a hidden window that plays someone's sound room
 // Remote control: a viewer may ask; only after the sharer clicks Allow does this app start
 // input.ps1, which does the viewer's mouse and keys on the sharer's screen.
 // It talks to the extension over Node's IPC channel. The video itself goes straight
@@ -12,9 +14,15 @@ const { spawn } = require('child_process');
 
 // Use the computers' real network addresses for the video link (it stays on the local network).
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
-app.setName('lan-chess-share');
 
-const role = process.argv[2] === 'view' ? 'view' : 'send';
+const ROLES = ['send', 'view', 'stream', 'listen'];
+const role = ROLES.includes(process.argv[2]) ? process.argv[2] : 'send';
+/** Streaming windows are never shown: everything about them is in the Media section. */
+const hiddenRole = role === 'stream' || role === 'listen';
+// Each kind gets its own profile folder, so they never get in each other's way.
+app.setName(hiddenRole ? 'lan-chess-' + role : 'lan-chess-share');
+// A listener plays sound without anyone clicking in its (hidden) window.
+if (role === 'listen') app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const title = String(process.argv[3] || '');
 const auto = process.env.LANCHESS_SHARE_AUTOPICK === '1'; // tests only: pick the first screen
 
@@ -29,6 +37,24 @@ const send = (m) => {
 };
 
 function create() {
+  if (hiddenRole) {
+    win = new BrowserWindow({
+      width: 320,
+      height: 200,
+      show: false,
+      skipTaskbar: true,
+      title: 'LAN Chess · Streaming',
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
+    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (e) => e.preventDefault());
+    win.on('closed', () => {
+      win = undefined;
+      app.quit();
+    });
+    void win.loadFile(path.join(__dirname, role + '.html'), { query: { title } });
+    return;
+  }
   const opts =
     role === 'send'
       ? { width: 600, height: 470, title: 'LAN Chess · Share your screen', alwaysOnTop: true }
@@ -59,6 +85,12 @@ ipcMain.handle('sources', async () => {
   return list
     .filter((s) => !s.name.startsWith('LAN Chess ·'))
     .map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), thumb: s.thumbnail.isEmpty() ? '' : s.thumbnail.toDataURL(), displayId: s.display_id || '' }));
+});
+
+// Streaming: the screen whose sound is taken (Windows gives the sound of the whole computer).
+ipcMain.handle('screenId', async () => {
+  const list = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+  return list[0] ? list[0].id : '';
 });
 
 // After choosing: the sharer window becomes a small bar in the bottom-right corner.

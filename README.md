@@ -166,7 +166,24 @@ The **Media** section (the same features as the vscode-media extension, now insi
 - **PIN lock:** LAN Chess's PIN covers Media too. 🔒 closes the video windows; auto-lock only hides them and the
   sound goes on. Recent and Saved are hidden while locked.
   **Forgot PIN?** also forgets Recent and Saved.
-- Uses the same Electron as the separate window. Only on your computer: nothing is shared with others.
+- Uses the same Electron as the separate window. Only on your computer: nothing is shared with others
+  (except Streaming, below).
+
+### Streaming (sound rooms: listen together)
+
+Open a room like a game room, and everyone on the network can listen to the sound of your computer.
+
+- **Start a room:** in **Media → Streaming**, type a room name (like *Lo-fi music*) and click **Start a room**.
+  Then play anything: YouTube, Spotify, a file. **All** the sound of your computer goes to the listeners
+  (notification sounds too), never the screen. You see who is listening; **Stop** closes the room.
+  While it is open, **Streaming** shows in the bar at the bottom of VS Code.
+- **Listen:** rooms show under Streaming with who opened them and how many listen. Click **Listen**;
+  the sound plays with no window. A **Volume** slider shows while you listen; **Leave** stops it.
+  When someone opens a room you also get a message with a **Listen** button.
+- One room at a time: Listen to another room and you leave the first. Up to 20 listeners in a room.
+- The sound goes straight from the room owner's computer to each listener (local network only),
+  about 0.2 Mbit/s per listener. The 🔒 lock stops your listening; your own room stays open.
+- Needs Windows on the room owner's computer (to take the computer's sound). Everyone needs 0.19.0 or newer.
 
 ## Hide (the chat as a cmd terminal)
 

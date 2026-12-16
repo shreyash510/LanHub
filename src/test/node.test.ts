@@ -366,6 +366,28 @@ test('screen sharing: "sharing with you" and setup messages reach only the perso
   assert.equal(cShares.length, 0); // Chetan was not picked: hears nothing
 });
 
+test('streaming: a sound room is told to everyone online, with how many listen; closing is told too', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  const c = await makeNode('Chetan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', c.n.port);
+  await until(() => b.n.contacts().some((x) => x.name === 'Asha') && c.n.contacts().some((x) => x.name === 'Asha'), 'both know a');
+  const bRooms: [string, boolean, string, number][] = [];
+  const cRooms: [string, boolean, string, number][] = [];
+  b.n.on('sroom', (...x) => bRooms.push(x));
+  c.n.on('sroom', (...x) => cRooms.push(x));
+
+  a.n.sendStreamRoom(true, '  Lo-fi\u0000 music  ', 2);
+  await until(() => bRooms.length === 1 && cRooms.length === 1, 'everyone told');
+  assert.deepEqual(bRooms[0], [a.n.me.id, true, 'Lo-fi music', 2]);
+  assert.deepEqual(cRooms[0], [a.n.me.id, true, 'Lo-fi music', 2]);
+
+  a.n.sendStreamRoom(false, 'Lo-fi music', 0);
+  await until(() => bRooms.length === 2 && cRooms.length === 2, 'closing told');
+  assert.equal(bRooms[1][1], false);
+});
+
 test('clear chat, delete all chats, and forgot-PIN erase (only on this computer)', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bob');
