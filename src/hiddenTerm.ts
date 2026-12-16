@@ -41,6 +41,7 @@ const COMMANDS = [
   ['/audio', '', 'sound only again'],
   ['/media', '', 'media mode, with recent and saved videos'],
   ['/save', '', 'save what is playing'],
+  ['/notes', '', 'move the chat to a notes.txt tab (/cmd comes back)'],
   ['/show', '', 'back to the normal chat panel'],
   ['/cls', '', 'clear the screen'],
   ['/help', '', 'all commands'],
@@ -84,6 +85,8 @@ export class HiddenTerminal {
       name: () => string;
       /** Back to the normal chat (closes this terminal). */
       show: (key?: string) => void;
+      /** /notes: move the chat to the notes.txt tab (closes this terminal; music goes on). */
+      toNotes: (key?: string) => void;
     }
   ) {}
 
@@ -372,6 +375,9 @@ export class HiddenTerminal {
       case 'show':
         this.mode = 'chat';
         return this.hooks.show(this.key);
+      case 'notes':
+        this.mode = 'chat';
+        return this.hooks.toNotes(this.key);
       case 'chat': {
         if (this.mode === 'chat') return this.print([`  chat: ${clean(this.chat.summary(this.key ?? '')?.title ?? '')}`]);
         this.mode = 'chat';

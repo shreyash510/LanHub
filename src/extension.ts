@@ -220,6 +220,10 @@ export async function activate(context: vscode.ExtensionContext) {
       if (key) openChat(key);
       else view.reveal();
     },
+    toCmd: (key) => {
+      hidden.close();
+      hiddenTerm.open(key ?? chat.chats()[0]?.key);
+    },
   });
   context.subscriptions.push({ dispose: () => hidden.close() });
   // The default Hide: a terminal named "cmd" (chat + YouTube, sound only).
@@ -229,6 +233,11 @@ export async function activate(context: vscode.ExtensionContext) {
       hiddenTerm.close();
       if (key) openChat(key);
       else view.reveal();
+    },
+    toNotes: (key) => {
+      hiddenTerm.close();
+      const k = key ?? chat.chats()[0]?.key;
+      if (k) hidden.open(k);
     },
   });
   context.subscriptions.push({ dispose: () => hiddenTerm.close() });

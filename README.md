@@ -199,6 +199,7 @@ C:projects>_            ← type here and press Enter to send
 |---|---|
 | `/chat` | Back to chat mode (from YouTube mode) |
 | `/chats`, `/open 2`, `/open bhushan` | List chats, switch chat |
+| `/notes` | Move the chat to a `notes.txt` editor tab (there, `/cmd` comes back). Music goes on |
 | `/show` | Back to the normal chat |
 | `/youtube lofi music` | YouTube mode, and search; the results show as numbered lines |
 | `/play 2` | Play result 2, **sound only** (no video window) |

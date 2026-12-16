@@ -25,6 +25,8 @@ export class HiddenChat {
       title: () => string;
       /** Back to the normal chat (closes this tab). */
       show: (key?: string) => void;
+      /** /cmd: move to the cmd terminal (closes this tab). */
+      toCmd: (key?: string) => void;
     }
   ) {}
 
@@ -129,7 +131,7 @@ export class HiddenChat {
     const list = this.chat.chats();
     switch (cmd.toLowerCase()) {
       case 'help':
-        this.refresh(['// /chats  list chats', '// /open 2  or  /open bhushan  switch chat', '// /show  back to the normal chat']);
+        this.refresh(['// /chats  list chats', '// /open 2  or  /open bhushan  switch chat', '// /cmd  move to the cmd terminal (YouTube is there)', '// /show  back to the normal chat']);
         return true;
       case 'chats':
         this.refresh(
@@ -150,6 +152,9 @@ export class HiddenChat {
       }
       case 'show':
         this.hooks.show(this.key);
+        return true;
+      case 'cmd':
+        this.hooks.toCmd(this.key);
         return true;
     }
     return false;
