@@ -234,7 +234,9 @@ function privacy(hide) {
 async function status() {
     if (!win) return { open: false };
     const s = await inCard('return status();');
-    return { open: true, hidden: !win.isVisible(), id: currentVideoId, ...(s || {}) };
+    const ad = await adShowing();
+    if (!win) return { open: false };
+    return { open: true, hidden: !win.isVisible(), id: currentVideoId, ...(s || {}), ad };
 }
 // ── LAN Chess: ads. Only YouTube's own "Skip Ad" button is pressed (the same as clicking it). ──
 /** Runs inside each YouTube frame: presses "Skip" if it shows; says whether an ad is playing. */
@@ -254,6 +256,15 @@ async function skipAd() {
         if (r === 'ad') result = 'ad';
     }
     return result;
+}
+/** Is an ad showing? (Only looks; presses nothing.) */
+async function adShowing() {
+    if (!win || win.isDestroyed()) return false;
+    for (const f of win.webContents.mainFrame.framesInSubtree) {
+        if (!/youtube(-nocookie)?\.com/.test(f.url || '')) continue;
+        if (await f.executeJavaScript("!!document.querySelector('.html5-video-player.ad-showing')").catch(() => false)) return true;
+    }
+    return false;
 }
 /** Auto-skip: look for the Skip button twice a second while something plays (on by default). */
 let autoSkip = true;

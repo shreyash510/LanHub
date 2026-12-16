@@ -147,6 +147,8 @@ The **Media** section (the same features as the vscode-media extension, now insi
   The video plays in a small window in the bottom-right corner that stays on top; drag it anywhere.
   Hover it for controls: back/forward 10 s, play/pause, seek, mute, 🔖 save, 📌 keep on top, close.
   Keys (click the card first): **Space**/**K** play/pause, **←**/**J** and **→**/**L** 10 s, **M** mute.
+- **Next** and **Skip** in the bar at the bottom of VS Code, only while the card plays (also when it is sound only).
+  **Next** plays the next one in your last list from the cmd terminal, or else in Recent and Saved. **Skip** skips the ad.
 - **Open YouTube:** the real youtube.com in its own window, no sign-in needed. Clicked videos play there
   (or in the card: ⚙ Appearance → *YouTube videos play in*). When the window is small, the page zooms out
   and the video fills it.

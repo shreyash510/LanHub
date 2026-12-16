@@ -205,6 +205,8 @@ export interface CardStatus {
   cur?: number;
   dur?: number;
   playing?: boolean;
+  /** An ad is showing. */
+  ad?: boolean;
   /** Answer to a skip: 'skipped' · 'ad' · 'none'. */
   skip?: 'skipped' | 'ad' | 'none';
 }

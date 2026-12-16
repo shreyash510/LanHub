@@ -1,7 +1,9 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { CardStatus, FloatingCard } from './floatingCard';
+import { MediaButtons } from './buttons';
 import { History, HistoryEntry } from './history';
+import { PlayQueue, Track } from './queue';
 import { searchYouTube, YtVideo } from './ytSearch';
 import { providers, resolve } from './providers/registry';
 import { cardUrl, PlayerServer } from './server';
@@ -29,8 +31,12 @@ export interface Media {
 
 export interface MediaText {
   search(query: string): Promise<YtVideo[]>;
-  /** A link or video id. hidden = sound only. Returns an error message, or undefined. */
-  play(urlOrId: string, hidden: boolean): Promise<string | undefined>;
+  /** A link or video id. hidden = sound only. at = its place in the list (setList). Returns an error message, or undefined. */
+  play(urlOrId: string, hidden: boolean, at?: number): Promise<string | undefined>;
+  /** The list that next() goes through. */
+  setList(list: Track[]): void;
+  /** Play the next one: in the list, or else in Recent and Saved. */
+  next(hidden: boolean): Promise<NextResult>;
   control(cmd: 'pause' | 'resume' | 'seek' | 'stop' | 'show' | 'hide', n?: number): void;
   /** Press YouTube's own "Skip Ad" if it shows. */
   skipAd(): Promise<'skipped' | 'ad' | 'none' | undefined>;
@@ -39,6 +45,8 @@ export interface MediaText {
   /** Save or unsave the video that is playing. Returns true if it is saved now. */
   toggleSaveCurrent(): Promise<boolean | undefined>;
 }
+
+export type NextResult = { title: string; at: number } | { error: string };
 
 export function setupMedia(
   context: vscode.ExtensionContext,
@@ -79,6 +87,7 @@ export function setupMedia(
     const m = resolve(url);
     return m && m.provider.getWatchUrl(m.item);
   };
+  const queue = new PlayQueue(canonical);
   const savedIds = (): string[] =>
     saved.items().flatMap((e) => {
       const m = resolve(e.url);
@@ -113,7 +122,7 @@ export function setupMedia(
   };
 
   /** Plays a link in the floating card. Returns an error message, or undefined. */
-  const playUrl = async (url: string, hidden = false): Promise<string | undefined> => {
+  const playUrl = async (url: string, hidden = false, at?: number): Promise<string | undefined> => {
     if (hooks.isLocked()) return 'LAN Chess is locked.';
     const match = resolve(url);
     if (!match) return unsupported();
@@ -123,8 +132,27 @@ export function setupMedia(
     } catch (err) {
       return `Could not start the player (${String(err)})`;
     }
+    queue.played(url, at);
     await recordPlayed(url);
     return undefined;
+  };
+  /** Picked by hand in the panel: Next then goes through Recent and Saved, not an old search. */
+  const playPicked = (url: string) => {
+    queue.set([]);
+    return playUrl(url);
+  };
+  const playNext = async (hidden: boolean): Promise<NextResult> => {
+    if (queue.isEmpty) {
+      // Kept as it is now, because playing changes the order of Recent.
+      queue.set(queue.unique([...history.items(), ...saved.items()]));
+      const now = await card.status();
+      if (now?.id) queue.played(`https://www.youtube.com/watch?v=${now.id}`);
+    }
+    if (queue.isEmpty) return { error: 'no list yet. Search in the cmd terminal: /youtube <words>' };
+    const t = queue.next();
+    if (!t) return { error: 'that was the last one in the list. Type /youtube <words> in the cmd terminal for more' };
+    const error = await playUrl(t.url, hidden, t.at);
+    return error ? { error } : { title: t.title, at: t.at };
   };
   const openHome = async () => {
     if (hooks.isLocked()) return hooks.openLock();
@@ -149,7 +177,7 @@ export function setupMedia(
       validateInput: (v) => (!v.trim() || resolve(v) ? undefined : unsupported()),
     });
     if (!url) return;
-    const error = await playUrl(url);
+    const error = await playPicked(url);
     if (error) void vscode.window.showErrorMessage(`LAN Chess Media: ${error}`);
   };
 
@@ -167,7 +195,7 @@ export function setupMedia(
     history,
     saved,
     canonical,
-    play: playUrl,
+    play: playPicked,
     save: saveUrl,
     toggleSave,
     getSettings: readSettings,
@@ -184,7 +212,32 @@ export function setupMedia(
     openBrowser,
   });
 
+  // Next and Skip at the bottom, only while something plays.
+  const say = (text: string) => void vscode.window.setStatusBarMessage(text, 4000);
+  let nexting = false;
+  const pressNext = async () => {
+    if (nexting) return;
+    if (hooks.isLocked()) return hooks.openLock();
+    nexting = true;
+    try {
+      const now = await card.status();
+      // Stay as it is now: sound only, or with the video.
+      const res = await playNext(now?.hidden ?? true);
+      if ('error' in res) say(res.error[0].toUpperCase() + res.error.slice(1));
+    } finally {
+      nexting = false;
+    }
+  };
+  const pressSkip = async () => {
+    const res = await card.skip();
+    if (res === 'ad') say('This ad has no Skip button yet. Try again in a few seconds.');
+    else if (res !== 'skipped') say('No ad right now');
+  };
+
   context.subscriptions.push(
+    new MediaButtons({ isRunning: () => card.isRunning, status: () => card.status(), isLocked: hooks.isLocked }),
+    vscode.commands.registerCommand('lanChess.mediaNext', pressNext),
+    vscode.commands.registerCommand('lanChess.mediaSkip', pressSkip),
     log,
     vscode.window.registerWebviewViewProvider(SidebarProvider.viewId, sidebar),
     vscode.commands.registerCommand('lanChess.mediaOpenUrl', openUrl),
@@ -202,7 +255,9 @@ export function setupMedia(
 
   const text: MediaText = {
     search: (q) => searchYouTube(q),
-    play: (urlOrId, hidden) => playUrl(/^[A-Za-z0-9_-]{11}$/.test(urlOrId) ? `https://www.youtube.com/watch?v=${urlOrId}` : urlOrId, hidden),
+    play: (urlOrId, hidden, at) => playUrl(/^[A-Za-z0-9_-]{11}$/.test(urlOrId) ? `https://www.youtube.com/watch?v=${urlOrId}` : urlOrId, hidden, at),
+    setList: (list) => queue.set(list),
+    next: playNext,
     control: (cmd, n) => card.control(cmd, n),
     skipAd: () => card.skip(),
     status: () => card.status(),

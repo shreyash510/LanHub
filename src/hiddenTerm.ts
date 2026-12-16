@@ -75,8 +75,6 @@ export class HiddenTerminal {
   /** Messages already printed (by id). */
   private printed = new Set<string>();
   private picks: Pick[] = [];
-  /** Which of `picks` is playing (-1: none). /next plays the one after it. */
-  private playingAt = -1;
   private typingSent = 0;
   /** chat: messages show and typing sends · yt: YouTube only, the chat is cut off. */
   private mode: 'chat' | 'yt' = 'chat';
@@ -428,7 +426,7 @@ export class HiddenTerminal {
         const found = await media.search(arg);
         if (!found.length) return this.print(['  nothing found (or YouTube changed its page). A link works too: /play <link>']);
         this.picks = found.map((v) => ({ title: v.title, url: `https://www.youtube.com/watch?v=${v.id}` }));
-    this.playingAt = -1;
+        media.setList(this.picks);
         return this.print([
           ...found.map((v, i) => `  ${String(i + 1).padStart(2)}. ${fit(clean(v.title), 60)} ${v.live ? 'LIVE' : v.length}  ${clean(v.channel)}`),
           '  /play <number>',
@@ -446,21 +444,15 @@ export class HiddenTerminal {
         const pick = Number.isInteger(n) && n >= 1 && n <= this.picks.length ? this.picks[n - 1] : undefined;
         if (Number.isInteger(n) && !pick) return this.print(['  no such number. Type /youtube <words> or /media first']);
         const url = pick?.url ?? arg;
-        const err = await media.play(url, true);
+        const err = await media.play(url, true, pick ? n - 1 : undefined);
         if (err) return this.print([`  ${err}`]);
-        this.playingAt = pick ? n - 1 : -1;
         return this.print([`  now playing (sound only): ${clean(pick?.title ?? url)}`, this.mode === 'yt' ? '  /pause  /next  /stop  /card (shows the video)  /chat (back to chat)' : '  /pause  /next  /stop  /card shows the video']);
       }
       case 'next':
       case 'nextplay': {
-        // The next one in the last list (/youtube results or /media).
-        const i = this.playingAt + 1;
-        const pick = this.picks[i];
-        if (!pick) return this.print([this.picks.length ? '  that was the last one in the list. Type /youtube <words> for more' : '  no list yet. Type /youtube <words> or /media first']);
-        const err = await media.play(pick.url, true);
-        if (err) return this.print([`  ${err}`]);
-        this.playingAt = i;
-        return this.print([`  now playing (sound only): ${i + 1}. ${clean(pick.title)}`]);
+        // The next one in the last list (/youtube results or /media); the Next button does the same.
+        const res = await media.next(true);
+        return this.print(['error' in res ? `  ${res.error}` : `  now playing (sound only): ${res.at + 1}. ${clean(res.title)}`]);
       }
       case 'skip': {
         const r = await media.skipAd();
@@ -518,7 +510,7 @@ export class HiddenTerminal {
   private showMedia() {
     const { recent, saved } = this.media().lists();
     this.picks = [...recent, ...saved].map((e) => ({ title: e.title, url: e.url }));
-    this.playingAt = -1;
+    this.media().setList(this.picks);
     if (!this.picks.length) return this.print(['  nothing yet. Try /youtube lofi music']);
     let n = 0;
     return this.print([
