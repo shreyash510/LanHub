@@ -32,6 +32,8 @@ export interface MediaText {
   /** A link or video id. hidden = sound only. Returns an error message, or undefined. */
   play(urlOrId: string, hidden: boolean): Promise<string | undefined>;
   control(cmd: 'pause' | 'resume' | 'seek' | 'stop' | 'show' | 'hide', n?: number): void;
+  /** Press YouTube's own "Skip Ad" if it shows. */
+  skipAd(): Promise<'skipped' | 'ad' | 'none' | undefined>;
   status(): Promise<CardStatus | undefined>;
   lists(): { recent: HistoryEntry[]; saved: HistoryEntry[] };
   /** Save or unsave the video that is playing. Returns true if it is saved now. */
@@ -152,6 +154,9 @@ export function setupMedia(
   };
 
   card.applySettings(readSettings());
+  // Auto-skip ads: press YouTube's own "Skip Ad" as soon as it shows (on unless turned off).
+  const autoSkipOn = () => vscode.workspace.getConfiguration(SECTION).get<boolean>('autoSkipAds', true);
+  card.setAutoSkip(autoSkipOn());
   const syncSaved = () => card.setSavedIds(savedIds());
   syncSaved();
   saved.onDidChange(syncSaved);
@@ -189,6 +194,7 @@ export function setupMedia(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(SECTION)) {
         card.applySettings(readSettings());
+        card.setAutoSkip(autoSkipOn());
         sidebar.refreshSettings();
       }
     })
@@ -198,6 +204,7 @@ export function setupMedia(
     search: (q) => searchYouTube(q),
     play: (urlOrId, hidden) => playUrl(/^[A-Za-z0-9_-]{11}$/.test(urlOrId) ? `https://www.youtube.com/watch?v=${urlOrId}` : urlOrId, hidden),
     control: (cmd, n) => card.control(cmd, n),
+    skipAd: () => card.skip(),
     status: () => card.status(),
     lists: () => ({ recent: history.items(), saved: saved.items() }),
     toggleSaveCurrent: async () => {

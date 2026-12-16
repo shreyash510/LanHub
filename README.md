@@ -157,6 +157,9 @@ The **Media** section (the same features as the vscode-media extension, now insi
 - **⚙ Appearance:** transparency (0–95%), darkness (0–80%), always on top, compact YouTube, where YouTube videos
   play. Applies to the card, the YouTube window and the browser, live while you drag. Settings: `lanChess.media.*`.
 - Videos whose owner blocks embedding play from the normal YouTube page inside the card instead.
+- **Ads:** when YouTube shows a **Skip Ad** button, it is pressed by itself (setting `lanChess.media.autoSkipAds`, on by
+  default), also when playing sound only. Ads without a Skip button still play: blocking them would break YouTube's
+  rules. For no ads at all, sign in with YouTube Premium in the YouTube window.
 - **PIN lock:** LAN Chess's PIN covers Media too. 🔒 closes the video windows; auto-lock only hides them and the
   sound goes on. Recent and Saved are hidden while locked.
   **Forgot PIN?** also forgets Recent and Saved.
@@ -213,6 +216,8 @@ C:projects>_            ← type here and press Enter to send
 | `/pause`, `/resume` (or `/play`), `/stop` | Control what is playing |
 | `/fwd`, `/back` (`/fwd 60`) | Jump 10 (or 60) seconds |
 | `/now` | What is playing: title, time, sound only or not |
+| `/next` (or `/nextplay`) | Play the next video in your last list (`/youtube` results or `/media`) |
+| `/skip` | Skip the ad: presses YouTube's own **Skip Ad** button when it shows |
 | `/save` | Save (or unsave) what is playing |
 | `/card`, `/audio` | Show the video card, or back to sound only |
 | `/help` | This list |

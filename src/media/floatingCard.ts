@@ -55,6 +55,22 @@ export class FloatingCard {
 
   /** What is playing (title, seconds, playing?), or undefined if nothing. */
   status(): Promise<CardStatus | undefined> {
+    return this.ask('status');
+  }
+
+  /** Press YouTube's own "Skip Ad" if it shows. 'skipped' · 'ad' (no Skip button yet) · 'none'. */
+  async skip(): Promise<'skipped' | 'ad' | 'none' | undefined> {
+    return (await this.ask('skip'))?.skip;
+  }
+
+  /** Auto-skip: press "Skip Ad" by itself as soon as it shows. */
+  setAutoSkip(on: boolean) {
+    this.autoSkip = on;
+    if (this.proc?.connected) this.proc.send({ type: 'autoSkip', on });
+  }
+  private autoSkip = true;
+
+  private ask(type: 'status' | 'skip'): Promise<CardStatus | undefined> {
     const proc = this.proc;
     if (!proc?.connected) return Promise.resolve(undefined);
     const req = ++this.reqs;
@@ -67,7 +83,7 @@ export class FloatingCard {
         clearTimeout(timer);
         resolve(st);
       });
-      proc.send({ type: 'status', req });
+      proc.send({ type, req });
     });
   }
   private reqs = 0;
@@ -174,6 +190,7 @@ export class FloatingCard {
     this.proc = proc;
     proc.send({ type: 'settings', settings: this.settings });
     proc.send({ type: 'savedIds', ids: this.savedIds });
+    proc.send({ type: 'autoSkip', on: this.autoSkip });
     return proc;
   }
 }
@@ -188,4 +205,6 @@ export interface CardStatus {
   cur?: number;
   dur?: number;
   playing?: boolean;
+  /** Answer to a skip: 'skipped' · 'ad' · 'none'. */
+  skip?: 'skipped' | 'ad' | 'none';
 }

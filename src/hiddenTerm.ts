@@ -32,6 +32,8 @@ const COMMANDS = [
   ['/resume', '', 'go on playing'],
   ['/stop', '', 'stop and close the player'],
   ['/now', '', 'what is playing'],
+  ['/next', '', 'play the next video in the list (/nextplay too)'],
+  ['/skip', '', 'skip the ad (when YouTube offers Skip)'],
   ['/fwd', '[sec]', 'jump forward (10 s)'],
   ['/back', '[sec]', 'jump back (10 s)'],
   ['/chat', '', 'chat mode'],
@@ -53,7 +55,7 @@ const HELP = [
   '            /chats  /open 2  /open bhushan  /show (back to the normal chat)  /cls',
   '  /youtube  media mode (chat is cut off): plain text searches YouTube',
   '            /play 2  /play <link>  /pause  /resume  /stop  /fwd [sec]  /back [sec]',
-  '            /now  /save  /card (show the video)  /audio (sound only)  /media (recent and saved)',
+  '            /now  /next  /skip (the ad)  /save  /card (show the video)  /audio (sound only)  /media',
   '  Esc       clear the screen and hide the video',
 ];
 
@@ -73,6 +75,8 @@ export class HiddenTerminal {
   /** Messages already printed (by id). */
   private printed = new Set<string>();
   private picks: Pick[] = [];
+  /** Which of `picks` is playing (-1: none). /next plays the one after it. */
+  private playingAt = -1;
   private typingSent = 0;
   /** chat: messages show and typing sends · yt: YouTube only, the chat is cut off. */
   private mode: 'chat' | 'yt' = 'chat';
@@ -424,6 +428,7 @@ export class HiddenTerminal {
         const found = await media.search(arg);
         if (!found.length) return this.print(['  nothing found (or YouTube changed its page). A link works too: /play <link>']);
         this.picks = found.map((v) => ({ title: v.title, url: `https://www.youtube.com/watch?v=${v.id}` }));
+    this.playingAt = -1;
         return this.print([
           ...found.map((v, i) => `  ${String(i + 1).padStart(2)}. ${fit(clean(v.title), 60)} ${v.live ? 'LIVE' : v.length}  ${clean(v.channel)}`),
           '  /play <number>',
@@ -443,7 +448,31 @@ export class HiddenTerminal {
         const url = pick?.url ?? arg;
         const err = await media.play(url, true);
         if (err) return this.print([`  ${err}`]);
-        return this.print([`  now playing (sound only): ${clean(pick?.title ?? url)}`, this.mode === 'yt' ? '  /pause  /stop  /card (shows the video)  /chat (back to chat)' : '  /pause  /stop  /card shows the video']);
+        this.playingAt = pick ? n - 1 : -1;
+        return this.print([`  now playing (sound only): ${clean(pick?.title ?? url)}`, this.mode === 'yt' ? '  /pause  /next  /stop  /card (shows the video)  /chat (back to chat)' : '  /pause  /next  /stop  /card shows the video']);
+      }
+      case 'next':
+      case 'nextplay': {
+        // The next one in the last list (/youtube results or /media).
+        const i = this.playingAt + 1;
+        const pick = this.picks[i];
+        if (!pick) return this.print([this.picks.length ? '  that was the last one in the list. Type /youtube <words> for more' : '  no list yet. Type /youtube <words> or /media first']);
+        const err = await media.play(pick.url, true);
+        if (err) return this.print([`  ${err}`]);
+        this.playingAt = i;
+        return this.print([`  now playing (sound only): ${i + 1}. ${clean(pick.title)}`]);
+      }
+      case 'skip': {
+        const r = await media.skipAd();
+        return this.print([
+          r === 'skipped'
+            ? '  ad skipped'
+            : r === 'ad'
+              ? '  an ad is playing, but it has no Skip button yet. Try again in a few seconds.'
+              : r === undefined
+                ? '  nothing is playing'
+                : '  no ad right now',
+        ]);
       }
       case 'pause':
         media.control('pause');
@@ -489,6 +518,7 @@ export class HiddenTerminal {
   private showMedia() {
     const { recent, saved } = this.media().lists();
     this.picks = [...recent, ...saved].map((e) => ({ title: e.title, url: e.url }));
+    this.playingAt = -1;
     if (!this.picks.length) return this.print(['  nothing yet. Try /youtube lofi music']);
     let n = 0;
     return this.print([

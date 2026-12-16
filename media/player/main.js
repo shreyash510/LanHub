@@ -236,6 +236,30 @@ async function status() {
     const s = await inCard('return status();');
     return { open: true, hidden: !win.isVisible(), id: currentVideoId, ...(s || {}) };
 }
+// ── LAN Chess: ads. Only YouTube's own "Skip Ad" button is pressed (the same as clicking it). ──
+/** Runs inside each YouTube frame: presses "Skip" if it shows; says whether an ad is playing. */
+const SKIP_JS = "(() => {" +
+    " const sel = ['.ytp-skip-ad-button', '.ytp-ad-skip-button-modern', '.ytp-ad-skip-button', '.ytp-ad-skip-button-container button', '.videoAdUiSkipButton', 'button[id^=\"skip-button\"]'];" +
+    " for (const s of sel) { const b = document.querySelector(s); if (b && b.offsetParent !== null && !b.disabled) { b.click(); return 'skipped'; } }" +
+    " const p = document.querySelector('.html5-video-player');" +
+    " return p && p.classList.contains('ad-showing') ? 'ad' : 'none'; })()";
+/** 'skipped' · 'ad' (an ad without a Skip button yet) · 'none' */
+async function skipAd() {
+    if (!win || win.isDestroyed()) return 'none';
+    let result = 'none';
+    for (const f of win.webContents.mainFrame.framesInSubtree) {
+        if (!/youtube(-nocookie)?\.com/.test(f.url || '')) continue;
+        const r = await f.executeJavaScript(SKIP_JS).catch(() => 'none');
+        if (r === 'skipped') return 'skipped';
+        if (r === 'ad') result = 'ad';
+    }
+    return result;
+}
+/** Auto-skip: look for the Skip button twice a second while something plays (on by default). */
+let autoSkip = true;
+setInterval(() => {
+    if (autoSkip && win && !win.isDestroyed()) void skipAd().then((r) => { if (r === 'skipped') console.log('[main] ad skipped'); });
+}, 500);
 /** Embedding blocked → load the normal youtube.com watch page in the card instead. */
 function playWatchPage(start) {
     if (!win || !currentVideoId) {
@@ -340,6 +364,12 @@ void electron_1.app.whenReady().then(() => {
         }
         else if (msg?.type === 'status') {
             void status().then((s) => process.send?.({ type: 'status', req: msg.req, status: s }));
+        }
+        else if (msg?.type === 'skip') {
+            void skipAd().then((r) => process.send?.({ type: 'status', req: msg.req, status: { open: !!win, skip: r } }));
+        }
+        else if (msg?.type === 'autoSkip') {
+            autoSkip = msg.on !== false;
         }
         else if (msg?.type === 'savedIds' && Array.isArray(msg.ids)) {
             savedIds = new Set(msg.ids.filter((x) => typeof x === 'string'));
