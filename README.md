@@ -176,7 +176,9 @@ C:projects>_            ← type here and press Enter to send
 
 - It shows the chat that was open (or the newest one), last 20 messages. New messages appear as new lines;
   messages in other chats show with the chat's name: `[Team] vinayak : meeting 4 la`.
-- **↑ / ↓** bring back what you typed before, **Ctrl+C** clears the line, `cls` clears the screen.
+- **Type `/`** to see every command. While you type one, the rest of the best match shows dimmed; **Tab** fills it in
+  (if several fit, Tab lists them).
+- **↑ / ↓** bring back what you typed before, **Ctrl+C** clears the line, `/cls` clears the screen.
 - **Esc** = panic key: clears the screen and hides the video card (the sound goes on).
 - No pop-ups and no taskbar flashing while it is open.
 
@@ -184,9 +186,10 @@ C:projects>_            ← type here and press Enter to send
 
 - **Chat mode** (when it opens): messages show, and what you type is sent.
 - **YouTube mode**: type `/youtube` (or `/youtube lofi music`). The chat is cut off: no messages show and nothing you
-  type is sent. Just type words to search, a **number** to play it, and `pause`, `resume`, `stop`, `fwd`, `back`,
-  `now`, `save`, `card`, `audio`, `media` without a `/`. Type `/chat` to go back; messages that came in meanwhile
+  type is sent. Plain text searches YouTube; then `/play 2`. Type `/chat` to go back; messages that came in meanwhile
   show then.
+- **Every action starts with `/`** (`/play`, `/pause`, `/cls` …). Plain text is only a message (chat mode) or
+  search words (YouTube mode).
 
 **Commands** (type them and press Enter):
 
