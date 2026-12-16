@@ -89,7 +89,7 @@ export async function activate(context: vscode.ExtensionContext) {
       chats: chat.chats(),
       open: openState,
       zone: { ...chat.zoneState(), open: zoneOpen, dot: zoneDot },
-      plain: config().get<boolean>('zone.plain', false),
+      plain: config().get<boolean>('zone.plain', true),
     };
   };
 
@@ -308,7 +308,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('lanChess.zone.plain')) {
-        void vscode.commands.executeCommand('setContext', 'lanChess.plain', config().get<boolean>('zone.plain', false));
+        void vscode.commands.executeCommand('setContext', 'lanChess.plain', config().get<boolean>('zone.plain', true));
         update();
       }
       if (e.affectsConfiguration('lanChess.hide.title')) hidden.setTitle(config().get<string>('hide.title', 'notes.txt').trim() || 'notes.txt');
@@ -684,7 +684,7 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
   });
   syncLockContext();
-  void vscode.commands.executeCommand('setContext', 'lanChess.plain', config().get<boolean>('zone.plain', false));
+  void vscode.commands.executeCommand('setContext', 'lanChess.plain', config().get<boolean>('zone.plain', true));
 
   // Auto-lock after some minutes away from VS Code (and the chat window).
   const autoLockTimer = setInterval(() => {
