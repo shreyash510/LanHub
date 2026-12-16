@@ -228,6 +228,20 @@
     153: 'YouTube blocked playback in this player (Error 153).',
   };
 
+  // LAN Chess: controls from the cmd terminal (run by main.js with executeJavaScript).
+  window.__lcCmd = (c, n) => {
+    if (!player || !player.getPlayerState) return;
+    if (c === 'pause') player.pauseVideo();
+    else if (c === 'resume') player.playVideo();
+    else if (c === 'seek') seekBy(n);
+  };
+  window.__lcStatus = () => {
+    if (!player || !player.getCurrentTime) return undefined;
+    const d = player.getVideoData ? player.getVideoData() : {};
+    return { title: d.title || '', cur: player.getCurrentTime(), dur: player.getDuration(),
+             playing: player.getPlayerState() === YT.PlayerState.PLAYING || player.getPlayerState() === YT.PlayerState.BUFFERING };
+  };
+
   window.onYouTubeIframeAPIReady = () => {
     player = new YT.Player('player', {
       videoId: VIDEO_ID,

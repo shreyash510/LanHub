@@ -14,8 +14,8 @@ and watch videos in a small floating window with **Media**.
 The sidebar has five sections: **Chat** (your chats and groups), **People** (who is on the network),
 **Zone** (games), **Sharing** (show your screen, or watch someone else's) and **Media** (videos and a small browser).
 
-Don't want others to see the chat list? Click **👁 Hide** (or **Ctrl+Alt+H**): the chat becomes a plain text tab
-that looks like code. See [Hide](#hide-the-chat-as-a-plain-text-tab).
+Don't want others to see the chat list? Click **👁 Hide** (or **Ctrl+Alt+H**): the chat moves into a terminal named
+**cmd**, where you can also search YouTube and listen. See [Hide](#hide-the-chat-as-a-cmd-terminal).
 
 The first time, Windows may ask about the firewall: allow **Private networks**, or others cannot find you.
 
@@ -153,26 +153,53 @@ The **Media** section (the same features as the vscode-media extension, now insi
   **Forgot PIN?** also forgets Recent and Saved.
 - Uses the same Electron as the separate window. Only on your computer: nothing is shared with others.
 
-## Hide (the chat as a plain text tab)
+## Hide (the chat as a cmd terminal)
 
 Don't want the chat list showing in the sidebar? Click **👁 Hide** at the top of the Chat panel (or press
-**Ctrl+Alt+H**). The sidebar switches back to the Explorer, and the chat opens as an editor tab that looks like a
-plain code file (`notes.txt`), in your editor's own font and colors:
+**Ctrl+Alt+H**). The sidebar switches back to the Explorer, and the chat opens in the terminal panel as a terminal
+named **cmd** that looks like a Windows command prompt:
 
 ```
-1  bhushan : hi kud ahe sgle
-2  vinayak : ith ahe
-3  you : challo
-4  you : |        ← type here and press Enter to send
+Microsoft Windows [Version 10.0.26100]
+(c) Microsoft Corporation. All rights reserved.
+
+C:projects>bhushan : hi kud ahe sgle
+C:projects>vinayak : ith ahe
+C:projects>you : challo
+C:projects>_            ← type here and press Enter to send
 ```
 
-- It shows the chat that was open (or the newest one). New messages appear as new lines.
-- Someone typing shows as `// bhushan typing…`; new messages in other chats as `// +2 new in other chats`.
-- No pop-ups and no taskbar flashing while the tab is open.
-- Type on the `you :` line: `/chats` (list chats), `/open 2` or `/open bhushan` (switch chat),
-  `/show` (back to the normal chat), `/help`. **Shift+Enter** makes a new line.
-- Change the tab's name in the setting `lanChess.hide.title` (for example `utils.ts`).
-- Locking LAN Chess closes the tab.
+- It shows the chat that was open (or the newest one), last 20 messages. New messages appear as new lines;
+  messages in other chats show with the chat's name: `[Team] vinayak : meeting 4 la`.
+- **↑ / ↓** bring back what you typed before, **Ctrl+C** clears the line, `cls` clears the screen.
+- **Esc** = panic key: clears the screen and hides the video card (the sound goes on).
+- No pop-ups and no taskbar flashing while it is open.
+
+**Commands** (type them and press Enter):
+
+| Command | What it does |
+|---|---|
+| `/chats`, `/open 2`, `/open bhushan` | List chats, switch chat |
+| `/show` | Back to the normal chat |
+| `/youtube lofi music` | Search YouTube; the results show as numbered lines |
+| `/play 2` | Play result 2, **sound only** (no video window) |
+| `/play <youtube link>` | Play a link, sound only |
+| `/media` | Your Recent and Saved videos as numbered lines (then `/play 3`) |
+| `/pause`, `/resume` (or `/play`), `/stop` | Control what is playing |
+| `/fwd`, `/back` (`/fwd 60`) | Jump 10 (or 60) seconds |
+| `/now` | What is playing: title, time, sound only or not |
+| `/save` | Save (or unsave) what is playing |
+| `/card`, `/audio` | Show the video card, or back to sound only |
+| `/help` | This list |
+
+- Played from the terminal, videos are **sound only**. Played from the **Media** section, the card shows as usual.
+- YouTube search reads YouTube's normal search page (no account or key). If YouTube changes that page, search may
+  find nothing until LAN Chess is updated; `/play <link>` keeps working.
+- It is not a real command prompt: `dir` and other commands do nothing (anything without `/` is sent as a message).
+- Settings: `lanChess.hide.terminalName` (default `cmd`, e.g. `powershell`).
+- **Prefer a text file look?** Set `lanChess.hide.style` to `tab`: the chat then opens as an editor tab that looks
+  like `notes.txt` (name: `lanChess.hide.title`), with `/chats`, `/open`, `/show` and `/help`.
+- Locking LAN Chess closes it.
 
 ## Separate window (move it anywhere, see-through)
 
@@ -204,7 +231,7 @@ move and resize anywhere; it stays on top of other windows and remembers where i
   **Sharing** section of how many screens are shared with you.
 - Settings: `lanChess.notifications` (`whenHidden`, `always`, `off`) and `lanChess.taskbar` (on/off).
   `off` also turns off the screen sharing notification.
-- **While the Hide tab is open:** no pop-ups and no taskbar flashing. New messages just appear as new lines in the
+- **While Hide is open:** no pop-ups and no taskbar flashing. New messages just appear as new lines in the
   tab; the counts still show.
 
 ## ⚙ Profile & Settings
@@ -232,7 +259,7 @@ Off until you turn it on: **⚙ → PIN lock → Set PIN** (4 digits, typed twic
 - When locked, the panel shows only the PIN screen and the People, Zone and Sharing lists are hidden. Notifications say only
   "New message in LAN Chess", without name or text (and "Someone is sharing their screen" without the name).
   Messages still arrive and the counts still show. You must unlock before you can watch or share a screen.
-- Locking also closes the **Hide** tab and the Media video windows.
+- Locking also closes the **Hide** terminal (or tab) and the Media video windows.
 - After 5 wrong PINs you must wait 30 seconds, then longer each time.
 - **⚙ → PIN lock** also has **Lock now**, **Change PIN** and **Remove PIN**.
 - **Forgot PIN?** on the lock screen deletes your chat messages and shared files on this computer (so nobody can
@@ -259,7 +286,7 @@ the network can push a fake update. You can also check by hand: **⚙ → Check 
   for shared files and images). It is a plain file, not encrypted.
 - **Screen sharing on the network:** the picture uses other ports picked by Windows each time. If watching does not
   start, allow LAN Chess's window (Electron) on **Private networks** in the Windows firewall on the sharer's computer.
-- **Hide it:** **👁 Hide** (Ctrl+Alt+H) shows the chat as a plain text tab instead of the sidebar. `Ctrl+B` hides the
+- **Hide it:** **👁 Hide** (Ctrl+Alt+H) shows the chat as a cmd terminal instead of the sidebar. `Ctrl+B` hides the
   sidebar; right-click the LAN Chess icon → **Hide** removes the icon. Messages, notifications and counts keep working.
 
 ## Install
@@ -295,7 +322,8 @@ After that, new versions come through **Updates from a colleague**.
   after the sharer clicks Allow.
 - `src/media/` + `media/player/`: the Media section (from vscode-media): the sidebar page, Recent/Saved, a small
   local web server for the YouTube player page, and the Electron windows (card, YouTube, browser).
-- `src/hidden.ts`: Hide, the chat as a plain text editor tab.
+- `src/hiddenTerm.ts`: Hide, the chat as a cmd terminal (with YouTube search and sound-only play from
+  `src/media/ytSearch.ts`). `src/hidden.ts`: the other Hide style, a plain text editor tab.
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.

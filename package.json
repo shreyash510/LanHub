@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -176,7 +176,7 @@
       },
       {
         "command": "lanChess.hide",
-        "title": "Hide Chat (show it as a plain text tab)",
+        "title": "Hide Chat (show it as a cmd terminal)",
         "category": "LAN Chess",
         "icon": "$(eye-closed)"
       }
@@ -351,7 +351,25 @@
         "lanChess.hide.title": {
           "type": "string",
           "default": "notes.txt",
-          "description": "Hide: the name of the tab that shows the chat as plain text, e.g. notes.txt or utils.ts."
+          "description": "Hide (tab style): the name of the tab that shows the chat as plain text, e.g. notes.txt or utils.ts."
+        },
+        "lanChess.hide.style": {
+          "type": "string",
+          "enum": [
+            "terminal",
+            "tab"
+          ],
+          "enumDescriptions": [
+            "A terminal named \"cmd\" (chat, YouTube sound only)",
+            "An editor tab that looks like a text file (notes.txt)"
+          ],
+          "default": "terminal",
+          "description": "Hide: how the hidden chat looks."
+        },
+        "lanChess.hide.terminalName": {
+          "type": "string",
+          "default": "cmd",
+          "description": "Hide: the name of the hidden chat terminal, e.g. cmd or powershell."
         }
       }
     }

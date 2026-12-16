@@ -1,7 +1,8 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { FloatingCard } from './floatingCard';
-import { History } from './history';
+import { CardStatus, FloatingCard } from './floatingCard';
+import { History, HistoryEntry } from './history';
+import { searchYouTube, YtVideo } from './ytSearch';
 import { providers, resolve } from './providers/registry';
 import { cardUrl, PlayerServer } from './server';
 import { CardSettings, DEFAULT_SETTINGS, normalizeSettings, SECTION } from './settings';
@@ -18,7 +19,20 @@ export interface Media {
   lockChanged(locked: boolean): void;
   /** Forgot PIN: forget Recent and Saved too. */
   wipe(): Promise<void>;
+  /** For the cmd terminal: search, play (sound only), control, what is playing. */
+  text: MediaText;
   dispose(): void;
+}
+
+export interface MediaText {
+  search(query: string): Promise<YtVideo[]>;
+  /** A link or video id. hidden = sound only. Returns an error message, or undefined. */
+  play(urlOrId: string, hidden: boolean): Promise<string | undefined>;
+  control(cmd: 'pause' | 'resume' | 'seek' | 'stop' | 'show' | 'hide', n?: number): void;
+  status(): Promise<CardStatus | undefined>;
+  lists(): { recent: HistoryEntry[]; saved: HistoryEntry[] };
+  /** Save or unsave the video that is playing. Returns true if it is saved now. */
+  toggleSaveCurrent(): Promise<boolean | undefined>;
 }
 
 export function setupMedia(
@@ -94,13 +108,13 @@ export function setupMedia(
   };
 
   /** Plays a link in the floating card. Returns an error message, or undefined. */
-  const playUrl = async (url: string): Promise<string | undefined> => {
+  const playUrl = async (url: string, hidden = false): Promise<string | undefined> => {
     if (hooks.isLocked()) return 'LAN Chess is locked.';
     const match = resolve(url);
     if (!match) return unsupported();
     try {
       const port = await server.start();
-      await card.play(cardUrl(port, match.provider.id, match.item.id, match.item.startSeconds));
+      await card.play(cardUrl(port, match.provider.id, match.item.id, match.item.startSeconds), hidden);
     } catch (err) {
       return `Could not start the player (${String(err)})`;
     }
@@ -177,7 +191,23 @@ export function setupMedia(
     })
   );
 
+  const text: MediaText = {
+    search: (q) => searchYouTube(q),
+    play: (urlOrId, hidden) => playUrl(/^[A-Za-z0-9_-]{11}$/.test(urlOrId) ? `https://www.youtube.com/watch?v=${urlOrId}` : urlOrId, hidden),
+    control: (cmd, n) => card.control(cmd, n),
+    status: () => card.status(),
+    lists: () => ({ recent: history.items(), saved: saved.items() }),
+    toggleSaveCurrent: async () => {
+      const st = await card.status();
+      if (!st?.id) return undefined;
+      const url = `https://www.youtube.com/watch?v=${st.id}`;
+      await toggleSave(url);
+      return saved.has(url);
+    },
+  };
+
   return {
+    text,
     lockChanged(locked) {
       if (locked) card.dispose(); // hide what is playing too
       sidebar.lockChanged();

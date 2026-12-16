@@ -68,6 +68,8 @@ let currentVideoId;
 let currentStart;
 /** True while the card shows the youtube.com watch page (embedding-blocked fallback). */
 let watchMode = false;
+/** LAN Chess: sound only (the card window stays hidden), e.g. when played from the cmd terminal. */
+let cardHidden = false;
 let watchDimKey;
 function applySettings() {
     // Transparency + darkness apply to the YouTube window as well.
@@ -116,11 +118,13 @@ function createWindow() {
             sandbox: true,
             nodeIntegration: false,
             autoplayPolicy: 'no-user-gesture-required',
+            // Keep playing (and keep timers running) while the card is hidden.
+            backgroundThrottling: false,
         },
     });
     w.setAspectRatio(16 / 9);
     w.setAlwaysOnTop(true, 'floating');
-    w.once('ready-to-show', () => w.show());
+    w.once('ready-to-show', () => { if (!cardHidden) w.show(); });
     w.on('closed', () => {
         win = undefined;
     });
@@ -171,7 +175,8 @@ function createWindow() {
     maybeSnapshot(w);
     return w;
 }
-function play(url) {
+function play(url, hidden = false) {
+    cardHidden = hidden;
     if (!isAllowedPage(url)) {
         console.error(`[main] refused url: ${url}`);
         return;
@@ -186,9 +191,38 @@ function play(url) {
     watchMode = false;
     console.log(`[main] loading ${url}`);
     void win.loadURL(url);
-    if (win.isVisible()) {
+    if (cardHidden) {
+        if (win.isVisible()) win.hide();
+    }
+    else {
         win.show();
     }
+}
+// ── LAN Chess: control the card from the extension (cmd terminal) ──
+/** Runs a small script in the card page: the YouTube player (embed) or the <video> (watch-page fallback). */
+function inCard(code) {
+    if (!win) return Promise.resolve(undefined);
+    const js = watchMode
+        ? `(() => { const v = document.querySelector('video'); const t = (document.title || '').replace(/ - YouTube$/, '');
+             const status = () => v ? { title: t, cur: v.currentTime, dur: v.duration || 0, playing: !v.paused } : undefined;
+             const cmd = (c, n) => { if (!v) return; if (c === 'pause') v.pause(); else if (c === 'resume') v.play();
+               else if (c === 'seek') v.currentTime = Math.max(0, v.currentTime + n); };
+             ${code} })()`
+        : `(() => { const status = () => window.__lcStatus && window.__lcStatus(); const cmd = (c, n) => window.__lcCmd && window.__lcCmd(c, n); ${code} })()`;
+    return win.webContents.executeJavaScript(js).catch(() => undefined);
+}
+async function control(c, n) {
+    if (!win) return;
+    if (c === 'stop') { win.close(); return; }
+    if (c === 'show') { cardHidden = false; win.show(); return; }
+    if (c === 'hide') { cardHidden = true; win.hide(); return; }
+    const secs = Math.max(-3600, Math.min(3600, Number(n) || 0));
+    await inCard(`cmd(${JSON.stringify(c)}, ${secs}); return true;`);
+}
+async function status() {
+    if (!win) return { open: false };
+    const s = await inCard('return status();');
+    return { open: true, hidden: !win.isVisible(), id: currentVideoId, ...(s || {}) };
 }
 /** Embedding blocked → load the normal youtube.com watch page in the card instead. */
 function playWatchPage(start) {
@@ -284,7 +318,13 @@ void electron_1.app.whenReady().then(() => {
     // (stdin pipes are not delivered to Electron's main process on Windows.)
     process.on('message', (msg) => {
         if (msg?.type === 'play' && typeof msg.url === 'string') {
-            play(msg.url);
+            play(msg.url, msg.hidden === true);
+        }
+        else if (msg?.type === 'control' && ['pause', 'resume', 'seek', 'stop', 'show', 'hide'].includes(msg.cmd)) {
+            void control(msg.cmd, msg.n);
+        }
+        else if (msg?.type === 'status') {
+            void status().then((s) => process.send?.({ type: 'status', req: msg.req, status: s }));
         }
         else if (msg?.type === 'savedIds' && Array.isArray(msg.ids)) {
             savedIds = new Set(msg.ids.filter((x) => typeof x === 'string'));
@@ -309,6 +349,6 @@ void electron_1.app.whenReady().then(() => {
     process.on('disconnect', () => electron_1.app.quit());
     const initial = process.argv[2];
     if (initial) {
-        play(initial);
+        play(initial, process.argv.includes('--lc-sound-only'));
     }
 });

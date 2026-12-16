@@ -11,6 +11,7 @@ import { ZoneTree } from './zoneTree';
 import { Sharing, SharingTree } from './share';
 import { setupMedia } from './media';
 import { HiddenChat } from './hidden';
+import { HiddenTerminal } from './hiddenTerm';
 import { isValidPin, PinLock } from './pinLock';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
@@ -219,6 +220,17 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   });
   context.subscriptions.push({ dispose: () => hidden.close() });
+  // The default Hide: a terminal named "cmd" (chat + YouTube, sound only).
+  const hiddenTerm = new HiddenTerminal(chat, () => media.text, {
+    name: () => config().get<string>('hide.terminalName', 'cmd').trim() || 'cmd',
+    show: (key) => {
+      hiddenTerm.close();
+      if (key) openChat(key);
+      else view.reveal();
+    },
+  });
+  context.subscriptions.push({ dispose: () => hiddenTerm.close() });
+  const hiddenOpen = () => hidden.isOpen || hiddenTerm.isOpen;
 
   // Windows taskbar: flash + red count on the VS Code icon.
   const taskbar = new Taskbar(
@@ -328,7 +340,9 @@ export async function activate(context: vscode.ExtensionContext) {
     updateTimer = setTimeout(() => {
       if (looking() && openKey) chat.markRead(openKey);
       if (hidden.looking && hidden.chatKey) chat.markRead(hidden.chatKey);
+      if (hiddenTerm.looking && hiddenTerm.chatKey) chat.markRead(hiddenTerm.chatKey);
       hidden.refresh();
+      hiddenTerm.refresh();
       checkZone();
       view.update();
       const list = chat.contacts();
@@ -361,7 +375,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const mode = config().get<string>('notifications', 'whenHidden');
     if (mode === 'off') return;
     if (mode === 'whenHidden' && looking() && openKey === key) return;
-    if (hidden.isOpen) return; // hidden: no pop-ups at all (the tab shows new lines)
+    if (hiddenOpen()) return; // hidden: no pop-ups at all (the tab or terminal shows new lines)
     if (!unlocked()) {
       // Locked: never show who wrote or what.
       const pick = await vscode.window.showInformationMessage('💬 New message in LAN Chess', 'Open');
@@ -646,6 +660,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!unlocked()) {
       // Locked: close the open chat, so nothing shows behind the lock.
       hidden.close();
+      hiddenTerm.close();
       openKey = undefined;
       zoneOpen = false;
     }
@@ -906,7 +921,7 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
     if (!mine && !m.system) {
       void notify(key, m);
-      if (taskbarOn() && !hidden.isOpen && !vscode.window.state.focused && !chatWindow.focused) taskbar.flash();
+      if (taskbarOn() && !hiddenOpen() && !vscode.window.state.focused && !chatWindow.focused) taskbar.flash();
     }
   });
 
@@ -930,13 +945,15 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('lanChess.popOut', () => popOut()),
     vscode.commands.registerCommand('lanChess.hide', async () => {
       if (!unlocked()) return view.reveal();
-      if (hidden.isOpen && !openKey) return hidden.open(hidden.chatKey!);
-      const key = openKey ?? hidden.chatKey ?? chat.chats()[0]?.key;
+      const asTab = config().get<string>('hide.style', 'terminal') === 'tab';
+      const page = asTab ? hidden : hiddenTerm;
+      if (page.isOpen && !openKey) return page.open(page.chatKey!);
+      const key = openKey ?? page.chatKey ?? chat.chats()[0]?.key;
       if (!key) return void vscode.window.showInformationMessage('No chats yet.');
       chatWindow.close();
       openKey = undefined;
       zoneOpen = false;
-      hidden.open(key);
+      page.open(key);
       chat.markRead(key);
       // Put the Explorer back in the sidebar, so the chat list is out of sight.
       await vscode.commands.executeCommand('workbench.view.explorer');
