@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.16.6",
+  "version": "0.17.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -191,6 +191,18 @@
         "title": "Media: Hide (listen from the cmd terminal)",
         "category": "LAN Chess",
         "icon": "$(eye-closed)"
+      },
+      {
+        "command": "lanChess.plainOn",
+        "title": "Games Without Colors (theme shades only)",
+        "category": "LAN Chess",
+        "icon": "$(color-mode)"
+      },
+      {
+        "command": "lanChess.plainOff",
+        "title": "Games With Colors",
+        "category": "LAN Chess",
+        "icon": "$(symbol-color)"
       }
     ],
     "keybindings": [
@@ -265,7 +277,7 @@
         {
           "command": "lanChess.hide",
           "when": "view == lanChess.chat",
-          "group": "navigation@3"
+          "group": "navigation@4"
         },
         {
           "command": "lanChess.shareAsk",
@@ -276,6 +288,16 @@
           "command": "lanChess.mediaHide",
           "when": "view == lanChess.media",
           "group": "navigation@2"
+        },
+        {
+          "command": "lanChess.plainOn",
+          "when": "view == lanChess.chat && !lanChess.plain",
+          "group": "navigation@3"
+        },
+        {
+          "command": "lanChess.plainOff",
+          "when": "view == lanChess.chat && lanChess.plain",
+          "group": "navigation@3"
         }
       ],
       "view/item/context": [
@@ -404,6 +426,11 @@
           "type": "string",
           "default": "cmd",
           "description": "Hide: the name of the hidden chat terminal, e.g. cmd or powershell."
+        },
+        "lanChess.zone.plain": {
+          "type": "boolean",
+          "default": false,
+          "description": "Zone: games without colours. Only your theme's own shades; Ludo players are told apart by shapes (● ▲ ■ ◆) and snakes by patterns."
         }
       }
     }

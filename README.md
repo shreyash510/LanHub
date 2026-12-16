@@ -89,6 +89,10 @@ Click **Zone** (before **＋ Group**). The Zone always opens on **games and room
   network sees it in their Zone.
 - **Join:** the first person to click **Join** plays against you. After that, others can **Watch**.
 - **Play:** click a piece, then one of the marked squares (or drag it). Only correct moves are possible.
+- **Games without colors:** the button before the 👁 in the Chat panel title bar (setting `lanChess.zone.plain`).
+  Then games use only your theme's own shades, so nobody notices a colorful board. Ludo players are told apart by
+  **shapes** (● Circle, ▲ Triangle, ■ Square, ◆ Diamond) on their pieces, home corners and the player list; snakes by
+  **pattern** (█ solid, ▢ hollow, • dotted, ▒ light); food is a plain ring. Click it again for colors.
 - **Look:** uses your VS Code theme in quiet greys, with no colors of its own. Dots mark where a piece can go, a ring marks a piece you can take.
 - **Room chat:** the messages under the board are only for the people in that room, and are not kept in your chats.
 - **Offer draw**, **Give up** and **Play again** are under the board. Playing again swaps the colors.

@@ -105,6 +105,18 @@ export const ZONE_CSS = /* css */ `
   #zLPlayers span.pl { display: inline-flex; align-items: center; gap: 5px; }
   #zLPlayers .dot { width: 10px; height: 10px; border-radius: 50%; }
   #zLPlayers .now { font-weight: 700; text-decoration: underline; }
+  /* Plain games (no colours): only the theme's own shades; shapes and patterns tell the players apart */
+  body.plain #zone { --lr: color-mix(in srgb, var(--ink) 8%, var(--paper)); --lg: color-mix(in srgb, var(--ink) 20%, var(--paper));
+                     --ly: color-mix(in srgb, var(--ink) 32%, var(--paper)); --lb: color-mix(in srgb, var(--ink) 44%, var(--paper)); }
+  body.plain .lp.p0, body.plain .lp.p1, body.plain .lp.p2, body.plain .lp.p3 {
+          background: var(--paper); color: var(--ink); border: 1.5px solid var(--ink); box-shadow: none;
+          font-size: 4cqw; font-weight: 400; line-height: 1; }
+  body.plain .lp.p0::before { content: '●'; } body.plain .lp.p1::before { content: '▲'; }
+  body.plain .lp.p2::before { content: '■'; } body.plain .lp.p3::before { content: '◆'; }
+  body.plain #zLBoard .spot::after { position: absolute; font-size: 4cqw; color: var(--ink); opacity: .3; }
+  body.plain #zLBoard .spot.s0::after { content: '●'; } body.plain #zLBoard .spot.s1::after { content: '▲'; }
+  body.plain #zLBoard .spot.s2::after { content: '■'; } body.plain #zLBoard .spot.s3::after { content: '◆'; }
+  .zmk { font-family: 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', sans-serif; font-size: 11px; width: 12px; text-align: center; }
   #zSBoard { flex: none; align-self: center; display: block; width: min(100%, max(220px, calc(100vh - 320px))); aspect-ratio: 1;
               border: 1px solid var(--line); border-radius: 4px; margin: 4px 0; background: color-mix(in srgb, var(--ink) 6%, var(--paper)); }
   #zSPad { flex: none; display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(2, 26px); gap: 3px;
@@ -193,6 +205,9 @@ export const ZONE_JS = String.raw`
   let zSeen = '';         // room + number of moves on screen
   let zLastLine = '';
   let zStick = true;      // keep the room chat at the newest message
+  // Plain games (no colours): shapes for Ludo, patterns for Snake.
+  const PLAIN_LUDO = ['● Circle', '▲ Triangle', '■ Square', '◆ Diamond'];
+  const PLAIN_SNAKE = ['█ Solid', '▢ Hollow', '• Dotted', '▒ Light'];
   /** Games in the Zone. Only chess for now; more can be added here. */
   const GAMES = [
     { id: 'chess', name: 'Chess', icon: '\u265E', about: '2 players · others can watch',
@@ -209,7 +224,12 @@ export const ZONE_JS = String.raw`
     const g = GAMES.find((x) => x.id === $('zGame').value) || GAMES[0];
     const sel = $('zSide'), was = sel.value;
     sel.textContent = '';
-    for (const [v, label] of g.sides) { const o = el('option', '', label); o.value = v; sel.appendChild(o); }
+    // Plain games: shapes (Ludo) and patterns (Snake) instead of colour names.
+    const plainNames = g.id === 'ludo' ? PLAIN_LUDO : g.id === 'snake' ? PLAIN_SNAKE : null;
+    for (const [v, label] of g.sides) {
+      const name = state && state.plain && plainNames ? (v === 'random' ? 'Any' : plainNames[Number(v)]) : label;
+      const o = el('option', '', name); o.value = v; sel.appendChild(o);
+    }
     if ([...sel.options].some((o) => o.value === was)) sel.value = was;
     sel.title = g.id === 'ttt' ? 'Your mark' : 'Your pieces';
     $('zPlayers').classList.toggle('hidden', g.id !== 'ludo' && g.id !== 'snake');
@@ -303,8 +323,12 @@ export const ZONE_JS = String.raw`
     renderZone();
   }
 
+  let zPlainWas = false;
   function renderZone() {
     const z = state.zone, r = z.room;
+    // Plain games (no colours), switched with the button in the panel's title bar.
+    document.body.classList.toggle('plain', !!state.plain);
+    if (!!state.plain !== zPlainWas) { zPlainWas = !!state.plain; zSides(); }
     $('zNote').textContent = r && !z.online ? 'Connection lost. Waiting for the person who created this room…' : z.note || '';
     $('zNote').classList.toggle('hidden', !$('zNote').textContent);
     if (!r) zShowRoom = false;
@@ -491,7 +515,9 @@ export const ZONE_JS = String.raw`
       if (!p) return;
       const sn = S.snakes[i];
       const span = el('span', 'pl');
-      const dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px';
+      let dot;
+      if (state.plain) dot = el('span', 'zmk', PLAIN_SNAKE[i].split(' ')[0]); // the pattern's mark
+      else { dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px'; }
       const out = r.state === 'playing' && sn && !sn.alive;
       span.append(dot, (p.id === state.me.id ? 'You' : p.name) + (sn ? ' · ' + sn.score : '') + (out ? ' (out)' : '') + (p.online ? '' : ' (reconnecting…)'));
       pl.appendChild(span);
@@ -507,21 +533,42 @@ export const ZONE_JS = String.raw`
     for (let y = 0; y < S.h; y++) for (let x = (y % 2); x < S.w; x += 2) ctx.fillRect(x * cs, y * cs, cs, cs);
     ctx.globalAlpha = 1;
     // Food
+    const paper = getComputedStyle($('zone')).getPropertyValue('--paper') || '#000';
+    const plain = !!state.plain;
     for (const f of S.food) {
       const x = (f % S.w) * cs, y = Math.floor(f / S.w) * cs;
+      if (plain) {
+        // Plain: a ring in the theme colour
+        ctx.strokeStyle = ink; ctx.lineWidth = Math.max(1, cs * 0.12);
+        ctx.beginPath(); ctx.arc(x + cs / 2, y + cs / 2, cs * 0.3, 0, Math.PI * 2); ctx.stroke();
+        continue;
+      }
       ctx.fillStyle = '#e05a4f';
       ctx.beginPath(); ctx.arc(x + cs / 2, y + cs / 2 + cs * 0.05, cs * 0.36, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#4caf50'; ctx.fillRect(x + cs * 0.48, y + cs * 0.08, cs * 0.12, cs * 0.22);
     }
     // Snakes
+    const cell = (x, y, pad) => {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x + pad, y + pad, cs - pad * 2, cs - pad * 2, cs * 0.3); else ctx.rect(x + pad, y + pad, cs - pad * 2, cs - pad * 2);
+    };
     S.snakes.forEach((sn, i) => {
       if (!sn || !sn.alive) return;
       sn.body.forEach((c, k) => {
         const x = (c % S.w) * cs, y = Math.floor(c / S.w) * cs, pad = k === 0 ? 0.5 : 1.5;
+        if (plain) {
+          // Plain: one theme colour; the body pattern tells the snakes apart (the head is always solid).
+          ctx.fillStyle = ink; ctx.strokeStyle = ink; ctx.globalAlpha = 1;
+          const kind = k === 0 ? 0 : i;
+          if (kind === 0) { cell(x, y, pad); ctx.fill(); }
+          else if (kind === 1) { ctx.lineWidth = Math.max(1, cs * 0.14); cell(x, y, pad + cs * 0.08); ctx.stroke(); }
+          else if (kind === 2) { ctx.beginPath(); ctx.arc(x + cs / 2, y + cs / 2, cs * 0.24, 0, Math.PI * 2); ctx.fill(); }
+          else { ctx.globalAlpha = 0.4; cell(x, y, pad); ctx.fill(); }
+          return;
+        }
         ctx.fillStyle = SNAKE_COLORS[i];
         ctx.globalAlpha = k === 0 ? 1 : Math.max(0.55, 1 - k * 0.02);
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(x + pad, y + pad, cs - pad * 2, cs - pad * 2, cs * 0.3); else ctx.rect(x + pad, y + pad, cs - pad * 2, cs - pad * 2);
+        cell(x, y, pad);
         ctx.fill();
       });
       ctx.globalAlpha = 1;
@@ -531,7 +578,7 @@ export const ZONE_JS = String.raw`
       const hx = (h % S.w) * cs + cs / 2, hy = Math.floor(h / S.w) * cs + cs / 2;
       const off = { u: [0, -1], d: [0, 1], l: [-1, 0], r: [1, 0] }[sn.dir] || [1, 0];
       const side = [off[1], off[0]];
-      ctx.fillStyle = '#fff';
+      ctx.fillStyle = plain ? paper : '#fff';
       for (const sgn of [-1, 1]) {
         ctx.beginPath();
         ctx.arc(hx + off[0] * cs * 0.18 + side[0] * sgn * cs * 0.2, hy + off[1] * cs * 0.18 + side[1] * sgn * cs * 0.2, cs * 0.12, 0, Math.PI * 2);
@@ -573,6 +620,7 @@ export const ZONE_JS = String.raw`
 
   // ── Ludo ──
   const LUDO_NAMES = ['Red', 'Green', 'Yellow', 'Blue'];
+  const lName = (i) => (state.plain ? PLAIN_LUDO[i] : LUDO_NAMES[i]);
   const DIE = ['', '\u2680', '\u2681', '\u2682', '\u2683', '\u2684', '\u2685'];
   // The 52 squares of the track, as [row, col] on a 15 x 15 board, starting at Red's start.
   const L_TRACK = [[6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],[1,8],[2,8],[3,8],[4,8],[5,8],
@@ -603,7 +651,7 @@ export const ZONE_JS = String.raw`
     for (let s = 0; s < 4; s++) {
       const [r0, c0] = L_YARD[s];
       for (let r = 0; r < 6; r++) for (let c = 0; c < 6; c++) kind[(r0 + r) * 15 + c0 + c] = 'c' + s + ' yard';
-      for (const [dr, dc] of L_SPOTS) kind[(r0 + dr) * 15 + c0 + dc] = 'spot';
+      for (const [dr, dc] of L_SPOTS) kind[(r0 + dr) * 15 + c0 + dc] = 'spot s' + s;
       for (const rc of L_HOME[s]) kind[key(rc)] = 'c' + s;
     }
     L_TRACK.forEach((rc, i) => { kind[key(rc)] = 'tr' + (L_STARS.includes(i) ? ' star' : ''); });
@@ -644,7 +692,9 @@ export const ZONE_JS = String.raw`
     L.seats.forEach((s, i) => {
       if (!s) return;
       const span = el('span', 'pl' + (r.state === 'playing' && L.turn === i ? ' now' : ''));
-      const dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px';
+      let dot;
+      if (state.plain) dot = el('span', 'zmk', PLAIN_LUDO[i].split(' ')[0]); // the player's shape
+      else { dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px'; }
       span.append(dot, (s.id === state.me.id ? 'You' : s.name) + (s.online ? '' : ' (reconnecting…)'));
       const place = (L.places || []).indexOf(i);
       if (place >= 0) span.append(' ', el('span', 'zplace', ['1st', '2nd', '3rd', '4th'][place]));
@@ -670,7 +720,7 @@ export const ZONE_JS = String.raw`
       for (const x of list) bySeat.set(x.seat, (bySeat.get(x.seat) || 0) + 1);
       for (const [seat, n] of bySeat) {
         const tok = el('span', 'lp p' + seat + (lTargets.has(i) && seat === mine ? ' go' : ''), n > 1 ? String(n) : '');
-        tok.title = LUDO_NAMES[seat] + (n > 1 ? ' × ' + n : '');
+        tok.title = lName(seat) + (n > 1 ? ' × ' + n : '');
         if (bySeat.size > 1) { tok.style.width = tok.style.height = '48%'; }
         cell.appendChild(tok);
       }
@@ -678,7 +728,7 @@ export const ZONE_JS = String.raw`
     }
 
     // What is going on
-    const who = (i) => (L.seats[i] ? (L.seats[i].id === state.me.id ? 'You' : L.seats[i].name) + ' (' + LUDO_NAMES[i] + ')' : LUDO_NAMES[i]);
+    const who = (i) => (L.seats[i] ? (L.seats[i].id === state.me.id ? 'You' : L.seats[i].name) + ' (' + lName(i) + ')' : lName(i));
     const players = L.seats.filter(Boolean).length;
     let info = '';
     if (r.state === 'waiting') info = 'Waiting for players: ' + players + ' of ' + L.size + ' are in. The game starts by itself when all ' + L.size + ' have joined.';

@@ -89,6 +89,7 @@ export async function activate(context: vscode.ExtensionContext) {
       chats: chat.chats(),
       open: openState,
       zone: { ...chat.zoneState(), open: zoneOpen, dot: zoneDot },
+      plain: config().get<boolean>('zone.plain', false),
     };
   };
 
@@ -306,6 +307,10 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('lanChess.zone.plain')) {
+        void vscode.commands.executeCommand('setContext', 'lanChess.plain', config().get<boolean>('zone.plain', false));
+        update();
+      }
       if (e.affectsConfiguration('lanChess.hide.title')) hidden.setTitle(config().get<string>('hide.title', 'notes.txt').trim() || 'notes.txt');
       if (e.affectsConfiguration('lanChess.window')) {
         const ws = winSettings();
@@ -679,6 +684,7 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
   });
   syncLockContext();
+  void vscode.commands.executeCommand('setContext', 'lanChess.plain', config().get<boolean>('zone.plain', false));
 
   // Auto-lock after some minutes away from VS Code (and the chat window).
   const autoLockTimer = setInterval(() => {
@@ -958,6 +964,12 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand('lanChess.popOut', () => popOut()),
+    // Games without colours: one button to switch (before the eye).
+    ...['lanChess.plainOn', 'lanChess.plainOff'].map((id) =>
+      vscode.commands.registerCommand(id, async () => {
+        await config().update('zone.plain', id === 'lanChess.plainOn', vscode.ConfigurationTarget.Global);
+      })
+    ),
     // Media's eye: listen from the cmd terminal (media mode), video card hidden, sidebar out of sight.
     vscode.commands.registerCommand('lanChess.mediaHide', async () => {
       if (!unlocked()) return view.reveal();

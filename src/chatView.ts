@@ -24,6 +24,8 @@ export interface ViewState {
   lock?: { waitMs: number };
   /** Sidebar only: the chat is open in its own window. */
   floating?: boolean;
+  /** Games without colours (only the theme's shades; shapes and patterns instead). */
+  plain?: boolean;
   /** Window only: its settings, for the window bar. */
   win?: { transparency: number; onTop: boolean };
 }
