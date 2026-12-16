@@ -14,6 +14,9 @@ and watch videos in a small floating window with **Media**.
 The sidebar has five sections: **Chat** (your chats and groups), **People** (who is on the network),
 **Zone** (games), **Sharing** (show your screen, or watch someone else's) and **Media** (videos and a small browser).
 
+Don't want others to see the chat list? Click **👁 Hide** (or **Ctrl+Alt+H**): the chat becomes a plain text tab
+that looks like code. See [Hide](#hide-the-chat-as-a-plain-text-tab).
+
 The first time, Windows may ask about the firewall: allow **Private networks**, or others cannot find you.
 
 ## Chats and groups
@@ -201,6 +204,8 @@ move and resize anywhere; it stays on top of other windows and remembers where i
   **Sharing** section of how many screens are shared with you.
 - Settings: `lanChess.notifications` (`whenHidden`, `always`, `off`) and `lanChess.taskbar` (on/off).
   `off` also turns off the screen sharing notification.
+- **While the Hide tab is open:** no pop-ups and no taskbar flashing. New messages just appear as new lines in the
+  tab; the counts still show.
 
 ## ⚙ Profile & Settings
 
@@ -227,6 +232,7 @@ Off until you turn it on: **⚙ → PIN lock → Set PIN** (4 digits, typed twic
 - When locked, the panel shows only the PIN screen and the People, Zone and Sharing lists are hidden. Notifications say only
   "New message in LAN Chess", without name or text (and "Someone is sharing their screen" without the name).
   Messages still arrive and the counts still show. You must unlock before you can watch or share a screen.
+- Locking also closes the **Hide** tab and the Media video windows.
 - After 5 wrong PINs you must wait 30 seconds, then longer each time.
 - **⚙ → PIN lock** also has **Lock now**, **Change PIN** and **Remove PIN**.
 - **Forgot PIN?** on the lock screen deletes your chat messages and shared files on this computer (so nobody can
@@ -253,8 +259,8 @@ the network can push a fake update. You can also check by hand: **⚙ → Check 
   for shared files and images). It is a plain file, not encrypted.
 - **Screen sharing on the network:** the picture uses other ports picked by Windows each time. If watching does not
   start, allow LAN Chess's window (Electron) on **Private networks** in the Windows firewall on the sharer's computer.
-- **Hide it:** `Ctrl+B` hides the sidebar; right-click the LAN Chess icon → **Hide** removes the icon.
-  Messages, notifications and counts keep working.
+- **Hide it:** **👁 Hide** (Ctrl+Alt+H) shows the chat as a plain text tab instead of the sidebar. `Ctrl+B` hides the
+  sidebar; right-click the LAN Chess icon → **Hide** removes the icon. Messages, notifications and counts keep working.
 
 ## Install
 
