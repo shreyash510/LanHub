@@ -2,6 +2,7 @@ import * as os from 'os';
 import * as vscode from 'vscode';
 import type { MediaText } from './media/core';
 import { ChatNode } from './node';
+import type { StreamControl } from './stream';
 import { TermCore } from './termCore';
 
 /**
@@ -25,6 +26,8 @@ export class HiddenTerminal {
       show: (key?: string) => void;
       /** /notes: move the chat to the notes.txt tab (closes this terminal; music goes on). */
       toNotes: (key?: string) => void;
+      /** Streaming (sound rooms). */
+      stream: () => StreamControl | undefined;
     }
   ) {
     this.core = new TermCore(chat, media, {
@@ -32,7 +35,13 @@ export class HiddenTerminal {
       cwdPath: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir(),
       show: (key) => hooks.show(key),
       toNotes: (key) => hooks.toNotes(key),
+      stream: hooks.stream,
     });
+  }
+
+  /** A short line from outside (like "X opened a sound room"). */
+  notice(text: string) {
+    if (this.term) this.core.notice(text);
   }
 
   get isOpen() {

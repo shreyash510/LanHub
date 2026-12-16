@@ -8,6 +8,7 @@ import { FileState } from './fileState';
 import { createMediaCore } from './media/core';
 import { ChatNode, cleanName, DEFAULT_PORT } from './node';
 import { PIN_KEY, PinLock, SecretStore } from './pinLock';
+import { Streaming } from './stream';
 import { TermCore } from './termCore';
 import { CLI_FILE, CliInfo, PIN_FILE, PinAsk, readLines, send, TermHost, ToCli } from './termHost';
 
@@ -161,41 +162,57 @@ async function standalone(dataDir: string, port: number) {
     );
   }
 
-  const lock = new PinLock(pinSecrets(dataDir), new FileState(path.join(dataDir, 'cli-state.json')));
+  const cliState = new FileState(path.join(dataDir, 'cli-state.json'));
+  const lock = new PinLock(pinSecrets(dataDir), cliState);
   await lock.init();
 
   let core: TermCore | undefined;
   let electronNote = 0;
+  /** Electron for the player and for Streaming: the same copy as in VS Code (downloaded once if needed). */
+  const findElectron = async () => {
+    try {
+      return await ensureElectron(
+        extDir,
+        path.join(dataDir, 'electron'),
+        (message, percent) => {
+          // The first time only: the player is downloaded once.
+          if (Date.now() - electronNote > 3000) {
+            electronNote = Date.now();
+            core?.notice(`setting up the player (one time): ${message}${percent !== undefined ? ` ${Math.round(percent)}%` : ''}`);
+          }
+        },
+        [path.join(path.dirname(dataDir), 'turbosoft.vscode-media')]
+      );
+    } catch (e) {
+      core?.notice(`could not set up the player (${(e as Error).message}). Check the internet connection.`);
+      return undefined;
+    }
+  };
   const media = createMediaCore({
     extensionPath: extDir,
     store: new FileState(path.join(dataDir, 'media.json')),
-    findElectron: async () => {
-      try {
-        return await ensureElectron(
-          extDir,
-          path.join(dataDir, 'electron'),
-          (message, percent) => {
-            // The first time only: the player is downloaded once.
-            if (Date.now() - electronNote > 3000) {
-              electronNote = Date.now();
-              core?.notice(`setting up the player (one time): ${message}${percent !== undefined ? ` ${Math.round(percent)}%` : ''}`);
-            }
-          },
-          [path.join(path.dirname(dataDir), 'turbosoft.vscode-media')]
-        );
-      } catch (e) {
-        core?.notice(`could not set up the player (${(e as Error).message}). Check the internet connection.`);
-        return undefined;
-      }
-    },
+    findElectron,
     log: { append: () => undefined, appendLine: () => undefined },
     isLocked: () => !lock.isUnlocked(),
     onError: (message) => core?.notice(message),
   });
 
+  // Streaming: sound rooms, the same as in VS Code's Media section.
+  const streaming = new Streaming(chat, extDir, {
+    findElectron,
+    store: cliState,
+    canShowNames: () => lock.isUnlocked(),
+    say: (text, kind) => {
+      const line = kind === 'room' ? `${text}  Type /listen to hear it.` : text;
+      core?.notice(line);
+      host.notice(line);
+    },
+  });
+
   // Other vschat windows connect to this one.
   const host = new TermHost(chat, dataDir, {
     media: () => media.text,
+    stream: () => streaming,
     isLocked: () => !lock.isUnlocked(),
     unlock: (pin) => lock.unlock(pin),
     changed: () => undefined,
@@ -208,6 +225,7 @@ async function standalone(dataDir: string, port: number) {
     closing = true;
     core?.end();
     host.stop();
+    streaming.dispose();
     media.dispose();
     chat.stop();
     // Let "gone" reach the network before leaving.
@@ -233,6 +251,7 @@ async function standalone(dataDir: string, port: number) {
       cwdPath: () => process.cwd(),
       exit: () => close(),
       clearFirst: true,
+      stream: () => streaming,
     });
     core.setColumns(stdout.columns || 80);
     stdout.on('resize', () => core?.setColumns(stdout.columns || 80));

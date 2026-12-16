@@ -1,7 +1,6 @@
 import { ChildProcess, spawn } from 'child_process';
+import { EventEmitter } from 'events';
 import * as path from 'path';
-import * as vscode from 'vscode';
-import { findElectron } from './chatWindow';
 import { ChatNode } from './node';
 
 /** A sound room someone else has open. */
@@ -14,16 +13,41 @@ interface Room {
 
 export type ListenState = 'connecting' | 'on' | 'quiet' | 'lost' | 'full';
 
-/** What the Media section shows under Streaming. */
+/** What the Media section (and /stream in the cmd screen) shows under Streaming. */
 export interface StreamState {
   /** My own room (undefined: I have none). */
   hosting?: { title: string; starting: boolean; listeners: string[] };
-  /** Rooms others have open, newest first. */
+  /** Rooms others have open, sorted by name. */
   rooms: { id: string; name: string; title: string; n: number; listening: boolean }[];
   /** The room I listen to. */
   listen?: { id: string; name: string; title: string; state: ListenState };
   /** 0–100 */
   volume: number;
+}
+
+/** What the Media section and the cmd screen can do with Streaming. */
+export interface StreamControl {
+  state(): StreamState;
+  start(title: string): Promise<void>;
+  stop(): void;
+  join(id: string): Promise<void>;
+  leave(): void;
+  setVolume(v: number): Promise<void>;
+}
+
+/** What Streaming needs from where it runs (VS Code, or the vschat command). */
+export interface StreamHooks {
+  /** Electron (the hidden windows that take and play the sound). */
+  findElectron: () => Promise<string | undefined>;
+  /** Keeps the volume. */
+  store: { get<T>(key: string, defaultValue: T): T; update(key: string, value: unknown): Thenable<void> };
+  /** May messages show names? (false while locked) */
+  canShowNames: () => boolean;
+  /**
+   * A short message. kind 'room': someone opened a room (from = their id; offer "Listen").
+   * 'status': small, passing (VS Code shows it in the bottom bar).
+   */
+  say: (text: string, kind: 'info' | 'error' | 'status' | 'room', from?: string) => void;
 }
 
 const VOLUME_KEY = 'lanChess.stream.volume';
@@ -35,8 +59,9 @@ const ROOM_GONE_MS = 15_000;
  * and can listen to the sound of the owner's computer. Only sound, never the screen.
  * The sound goes straight from the owner's hidden window to each listener's hidden
  * window (WebRTC on the local network); LAN Chess carries only the short setup messages.
+ * No VS Code in here, so the vschat command can stream too.
  */
-export class Streaming {
+export class Streaming implements StreamControl {
   private host?: ChildProcess;
   private hostTitle = '';
   private hostStarted = false;
@@ -47,26 +72,16 @@ export class Streaming {
   private listenProc?: ChildProcess;
   private listenTo?: string;
   private listenState: ListenState = 'connecting';
-  private readonly changed = new vscode.EventEmitter<void>();
-  readonly onDidChange = this.changed.event;
+  private readonly changed = new EventEmitter();
   private readonly expireTimer: NodeJS.Timeout;
-  private readonly bar = vscode.window.createStatusBarItem('lanChess.streaming', vscode.StatusBarAlignment.Left, 49.7);
 
   constructor(
     private readonly node: ChatNode,
     private readonly extensionPath: string,
-    private readonly storageDir: string,
-    private readonly memento: vscode.Memento,
-    private readonly hooks: {
-      /** May notifications show names? (false while locked) */
-      canShowNames: () => boolean;
-      notificationsOn: () => boolean;
-    }
+    private readonly hooks: StreamHooks
   ) {
     node.on('sroom', (from, on, title, n) => this.onRoom(from, on, title, n));
     node.on('sig', (from, data) => this.onSig(from, data as SigData));
-    this.bar.name = 'LAN Chess: Streaming';
-    this.bar.command = 'lanChess.media.focus';
     this.expireTimer = setInterval(() => {
       let gone = false;
       for (const [id, r] of this.rooms) {
@@ -79,10 +94,17 @@ export class Streaming {
       }
       if (gone) this.fire();
     }, 3000);
+    this.expireTimer.unref?.();
+  }
+
+  /** Something changed (my room, the rooms, listening). */
+  onDidChange(cb: () => void) {
+    this.changed.on('change', cb);
+    return { dispose: () => this.changed.off('change', cb) };
   }
 
   get volume(): number {
-    const v = this.memento.get<number>(VOLUME_KEY, 80);
+    const v = this.hooks.store.get<number>(VOLUME_KEY, 80);
     return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 80;
   }
 
@@ -104,20 +126,7 @@ export class Streaming {
   }
 
   private fire() {
-    this.showBar();
-    this.changed.fire();
-  }
-
-  /** While my room is open, the bar at the bottom says so: everything this computer plays goes out. */
-  private showBar() {
-    if (!this.host) return this.bar.hide();
-    const n = this.listeners.length;
-    this.bar.text = `$(broadcast) Streaming${n ? ` · ${n}` : ''}`;
-    this.bar.tooltip = this.hostStarted
-      ? `Your sound room "${this.hostTitle}" is open: ${n ? `${n} listening` : 'nobody listening yet'}. Everything this computer plays goes to them. Click to see it in Media.`
-      : 'Opening your sound room…';
-    this.bar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
-    this.bar.show();
+    this.changed.emit('change');
   }
 
   // ── My room ──
@@ -126,7 +135,7 @@ export class Streaming {
   async start(title: string) {
     const name = title.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) || `${this.node.me.name}'s room`;
     if (this.host) return;
-    const exe = await findElectron(this.extensionPath, this.storageDir);
+    const exe = await this.hooks.findElectron();
     if (!exe) return;
     if (this.host) return;
     this.hostTitle = name;
@@ -153,7 +162,7 @@ export class Streaming {
         if (this.hostStarted) this.announce(true);
         this.fire();
       } else if (m.type === 'failed') {
-        void vscode.window.showErrorMessage(`Streaming: ${String(m.text || 'could not start')}.`);
+        this.hooks.say(`Streaming: ${String(m.text || 'could not start')}.`, 'error');
         proc.kill();
       } else if (m.type === 'stopped') this.hostEnded(proc);
     });
@@ -190,11 +199,11 @@ export class Streaming {
   async join(id: string) {
     if (this.listenTo === id && this.listenProc) return;
     if (!this.rooms.has(id)) {
-      void vscode.window.showInformationMessage('That room has closed.');
+      this.hooks.say('That room has closed.', 'info');
       return;
     }
     this.leave();
-    const exe = await findElectron(this.extensionPath, this.storageDir);
+    const exe = await this.hooks.findElectron();
     if (!exe || !this.rooms.has(id)) return;
     this.leave();
     const proc = this.spawn(exe, ['listen', String(this.volume)]);
@@ -239,7 +248,7 @@ export class Streaming {
   async setVolume(v: number) {
     const n = Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
     this.listenProc?.send({ type: 'volume', v: n });
-    await this.memento.update(VOLUME_KEY, n);
+    await this.hooks.store.update(VOLUME_KEY, n);
   }
 
   /** Locked with 🔒: stop listening (my own room stays open; auto-lock changes nothing). */
@@ -254,7 +263,7 @@ export class Streaming {
       this.told.delete(from);
       if (this.listenTo === from) {
         this.leave();
-        void vscode.window.setStatusBarMessage(`🎧 ${this.node.nameOf(from)}'s room closed.`, 5000);
+        this.hooks.say(`🎧 ${this.node.nameOf(from)}'s room closed.`, 'status');
       }
       if (had) this.fire();
       return;
@@ -262,13 +271,9 @@ export class Streaming {
     const old = this.rooms.get(from);
     this.rooms.set(from, { title: title || 'Sound room', n, at: Date.now() });
     if (!old || old.title !== title || old.n !== n) this.fire();
-    if (!old && !this.told.has(from) && this.hooks.notificationsOn() && this.hooks.canShowNames()) {
+    if (!old && !this.told.has(from) && this.hooks.canShowNames()) {
       this.told.add(from);
-      void vscode.window
-        .showInformationMessage(`🎧 ${this.node.nameOf(from)} opened a sound room: "${title || 'Sound room'}".`, 'Listen')
-        .then((pick) => {
-          if (pick === 'Listen') void this.join(from);
-        });
+      this.hooks.say(`🎧 ${this.node.nameOf(from)} opened a sound room: "${title || 'Sound room'}".`, 'room', from);
     }
   }
 
@@ -291,7 +296,7 @@ export class Streaming {
           this.listenState = 'full';
           this.listenProc?.kill();
           this.fire();
-          void vscode.window.showInformationMessage(`${this.node.nameOf(from)}'s room is full (20 people). Try again later.`);
+          this.hooks.say(`${this.node.nameOf(from)}'s room is full (20 people). Try again later.`, 'info');
         }
         break;
       case 'sBye':
@@ -306,7 +311,7 @@ export class Streaming {
     delete env.ELECTRON_RUN_AS_NODE;
     const main = path.join(this.extensionPath, 'media', 'share', 'main.js');
     const proc = spawn(exe, [main, ...args], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-    proc.on('error', (e) => void vscode.window.showErrorMessage(`LAN Chess Streaming could not start (${e.message}).`));
+    proc.on('error', (e) => this.hooks.say(`LAN Chess Streaming could not start (${e.message}).`, 'error'));
     return proc;
   }
 
@@ -316,8 +321,7 @@ export class Streaming {
     if (this.host && this.hostStarted) this.announce(false);
     this.host?.kill();
     this.listenProc?.kill();
-    this.bar.dispose();
-    this.changed.dispose();
+    this.changed.removeAllListeners();
   }
 }
 

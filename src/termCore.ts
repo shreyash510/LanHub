@@ -1,6 +1,7 @@
 import * as os from 'os';
 import type { MediaText } from './media/core';
 import { ChatNode, Msg } from './node';
+import type { StreamControl, StreamState } from './stream';
 
 /** Something /play <number> can play: from /youtube or /media. */
 interface Pick {
@@ -42,6 +43,10 @@ const COMMANDS = [
   ['/audio', '', 'sound only again'],
   ['/media', '', 'media mode, with recent and saved videos'],
   ['/save', '', 'save what is playing'],
+  ['/stream', '[start <name>|stop]', 'sound rooms: list them, open yours, close it'],
+  ['/listen', '[number|name]', 'listen to a sound room'],
+  ['/leave', '', 'stop listening'],
+  ['/volume', '[0-100]', 'how loud a sound room plays'],
   ['/notes', '', 'move the chat to a notes.txt tab (/cmd comes back)'],
   ['/show', '', 'back to the normal chat panel'],
   ['/exit', '', 'close LAN Chess here (in a terminal outside VS Code)'],
@@ -57,6 +62,8 @@ const HELP = [
   '  /youtube  media mode (chat is cut off): plain text searches YouTube',
   '            /play 2  /play <link>  /pause  /resume  /stop  /fwd [sec]  /back [sec]',
   '            /now  /next  /skip (the ad)  /save  /card (show the video)  /audio (sound only)  /media',
+  '  /stream   sound rooms: /stream (the rooms)  /stream start lofi  /stream stop',
+  '            /listen 1  /leave  /volume 60',
   '  Esc       clear the screen and hide the video',
 ];
 
@@ -73,6 +80,8 @@ export interface TermHooks {
   exit?: () => void;
   /** Clear the screen before the "Microsoft Windows" lines (a real terminal, so it looks like a new cmd). */
   clearFirst?: boolean;
+  /** Streaming (sound rooms), if it runs here. */
+  stream?: () => StreamControl | undefined;
 }
 
 /**
@@ -341,7 +350,10 @@ export class TermCore {
   private commands(): (typeof COMMANDS)[number][] {
     return COMMANDS.filter(
       ([name]) =>
-        !(name === '/show' && !this.hooks.show) && !(name === '/notes' && !this.hooks.toNotes) && !(name === '/exit' && !this.hooks.exit)
+        !(name === '/show' && !this.hooks.show) &&
+        !(name === '/notes' && !this.hooks.toNotes) &&
+        !(name === '/exit' && !this.hooks.exit) &&
+        !(['/stream', '/listen', '/leave', '/volume'].includes(name) && !this.hooks.stream)
     );
   }
 
@@ -569,6 +581,12 @@ export class TermCore {
           `  ${st.playing ? 'playing' : 'paused'}: ${clean(st.title || st.id || '')} · ${clock(st.cur)} / ${st.dur ? clock(st.dur) : 'live'}${st.hidden ? ' · sound only' : ''}`,
         ]);
       }
+      case 'stream':
+      case 'streaming':
+      case 'listen':
+      case 'leave':
+      case 'volume':
+        return this.streamCommand(word.toLowerCase(), arg);
       case 'save': {
         const saved = await media.toggleSaveCurrent();
         return this.print([saved === undefined ? '  nothing is playing' : saved ? '  saved' : '  removed from saved']);
@@ -580,6 +598,100 @@ export class TermCore {
     const m = this.chat.sendText(this.key, text);
     if (m) this.printed.add(m.mid);
     this.print([this.cwd() + 'you : ' + clean(text)]);
+  }
+
+  // ── Streaming (sound rooms) ──
+
+  /** My room, the rooms of others (numbered, for /listen), and what I listen to. */
+  private streamLines(st: StreamState): string[] {
+    const lines: string[] = [];
+    if (st.hosting) {
+      const n = st.hosting.listeners.length;
+      lines.push(
+        st.hosting.starting
+          ? `  your room "${clean(st.hosting.title)}": opening...`
+          : `  your room "${clean(st.hosting.title)}" is open: ${n ? `${n} listening (${st.hosting.listeners.map(clean).join(', ')})` : 'nobody listening yet'}. /stream stop closes it`
+      );
+    }
+    if (st.rooms.length) {
+      lines.push('  sound rooms on the network:');
+      st.rooms.forEach((r, i) =>
+        lines.push(`  ${String(i + 1).padStart(2)}. ${fit(clean(r.title), 28)} ${fit(clean(r.name), 16)} ${r.n} listening${r.listening ? '  <- you listen' : ''}`)
+      );
+    } else lines.push('  no sound rooms open right now.');
+    if (st.listen) {
+      const how = { connecting: 'connecting...', on: 'playing', quiet: 'connected, no sound right now', lost: 'connection lost', full: 'room is full' }[st.listen.state];
+      lines.push(`  listening to "${clean(st.listen.title)}" (${clean(st.listen.name)}): ${how}, volume ${st.volume}. /leave stops`);
+    }
+    return lines;
+  }
+
+  /** Wait (a little) until Streaming reaches a state, so the answer can say how it went. */
+  private async waitStream(s: StreamControl, done: (st: StreamState) => boolean, ms: number): Promise<StreamState> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const st = s.state();
+      if (done(st)) return st;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return s.state();
+  }
+
+  private async streamCommand(word: string, arg: string) {
+    const s = this.hooks.stream?.();
+    if (!s) return this.print(['  Streaming is not available here.']);
+    if (word === 'stream' || word === 'streaming') {
+      const [sub, ...rest] = arg.split(/\s+/);
+      const what = (sub ?? '').toLowerCase();
+      if (what === 'start' || what === 'open') {
+        if (s.state().hosting) return this.print(this.streamLines(s.state()));
+        if (os.platform() !== 'win32') return this.print(['  only on Windows: it takes the sound of this computer.']);
+        const title = rest.join(' ');
+        this.print([`  opening your sound room${title ? ` "${clean(title)}"` : ''}... everything this computer plays goes to the listeners (never the screen).`]);
+        void s.start(title);
+        const st = await this.waitStream(s, (x) => !!x.hosting && !x.hosting.starting, 20_000);
+        if (!st.hosting) return this.print(['  the room could not open.']);
+        if (st.hosting.starting) return this.print(['  still opening... /stream shows it']);
+        return this.print([`  your room "${clean(st.hosting.title)}" is open. People on the network can listen now. Play anything: /youtube, Spotify, a file.`, '  /stream stop closes it']);
+      }
+      if (what === 'stop' || what === 'close') {
+        if (!s.state().hosting) return this.print(['  you have no room open. /stream start <name> opens one']);
+        s.stop();
+        return this.print(['  your room is closed.']);
+      }
+      if (what) return this.print(['  /stream  ·  /stream start <name>  ·  /stream stop  ·  /listen <number>  ·  /leave']);
+      return this.print([...this.streamLines(s.state()), '  /stream start <name> opens your room  ·  /listen <number> listens']);
+    }
+    if (word === 'listen') {
+      const st = s.state();
+      if (!arg) return this.print([...this.streamLines(st), ...(st.rooms.length ? ['  /listen <number>'] : [])]);
+      const n = Number(arg);
+      const a = arg.toLowerCase();
+      const room =
+        Number.isInteger(n) && String(n) === arg
+          ? st.rooms[n - 1]
+          : st.rooms.find((r) => r.title.toLowerCase().startsWith(a) || r.name.toLowerCase().startsWith(a)) ??
+            st.rooms.find((r) => r.title.toLowerCase().includes(a) || r.name.toLowerCase().includes(a));
+      if (!room) return this.print([`  no sound room "${clean(arg)}". /stream shows the rooms`]);
+      this.print([`  joining "${clean(room.title)}" (${clean(room.name)})...`]);
+      await s.join(room.id);
+      const after = await this.waitStream(s, (x) => !x.listen || x.listen.state !== 'connecting', 10_000);
+      if (!after.listen) return this.print(['  could not join (the room closed, or it is full).']);
+      return this.print([
+        after.listen.state === 'connecting' ? '  still connecting... /stream shows it' : `  listening to "${clean(after.listen.title)}". /volume 60 · /leave stops`,
+      ]);
+    }
+    if (word === 'leave') {
+      if (!s.state().listen) return this.print(['  you are not listening to a room.']);
+      s.leave();
+      return this.print(['  stopped listening.']);
+    }
+    // volume
+    if (!arg) return this.print([`  volume ${s.state().volume}. /volume 0-100`]);
+    const v = Number(arg);
+    if (!Number.isFinite(v)) return this.print(['  /volume 0-100']);
+    await s.setVolume(v);
+    return this.print([`  volume ${s.state().volume}`]);
   }
 
   private showMedia() {

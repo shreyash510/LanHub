@@ -6,6 +6,7 @@ import { randomBytes, timingSafeEqual } from 'crypto';
 import type { MediaText } from './media/core';
 import type { ChatNode } from './node';
 import type { UnlockResult } from './pinLock';
+import type { StreamControl } from './stream';
 import { TermCore } from './termCore';
 
 /**
@@ -127,6 +128,8 @@ export class PinAsk {
 
 export interface TermHostHooks {
   media: () => MediaText;
+  /** Streaming (sound rooms). */
+  stream?: () => StreamControl | undefined;
   isLocked: () => boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
   /** A vschat window came or went. */
@@ -198,6 +201,11 @@ export class TermHost {
     for (const c of [...this.clients]) this.bye(c, text);
   }
 
+  /** A short line for every vschat window (like "X opened a sound room"). */
+  notice(text: string) {
+    for (const c of this.clients) c.core?.notice(text);
+  }
+
   /** New messages: show them, and mark the chat as read where it is open in chat mode. */
   refresh() {
     for (const c of this.clients) {
@@ -226,6 +234,7 @@ export class TermHost {
             cwdPath: () => (typeof msg.cwd === 'string' && msg.cwd.length < 500 ? msg.cwd : os.homedir()),
             exit: () => this.bye(client),
             clearFirst: true,
+            stream: this.hooks.stream,
           });
           if (typeof msg.cols === 'number') client.core.setColumns(msg.cols);
           client.core.begin(this.chat.chats()[0]?.key);

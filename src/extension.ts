@@ -6,7 +6,7 @@ import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddress
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
-import { ChatWindow, themeCss } from './chatWindow';
+import { ChatWindow, findElectron, themeCss } from './chatWindow';
 import { ZoneTree } from './zoneTree';
 import { Sharing, SharingTree } from './share';
 import { Streaming } from './stream';
@@ -207,11 +207,49 @@ export async function activate(context: vscode.ExtensionContext) {
     notificationsOn: () => config().get<string>('notifications', 'whenHidden') !== 'off',
   });
   // ── Streaming: sound rooms anyone on the network can listen to (shown in Media) ──
-  const streaming = new Streaming(chat, context.extensionPath, dataDir, context.globalState, {
+  const streaming = new Streaming(chat, context.extensionPath, {
+    findElectron: () => findElectron(context.extensionPath, dataDir),
+    store: state,
     canShowNames: () => unlocked(),
-    notificationsOn: () => config().get<string>('notifications', 'whenHidden') !== 'off' && !hiddenOpen(),
+    say: (text, kind, from) => {
+      // A cmd screen is open (Hide or vschat): say it there, no pop-ups.
+      if (hiddenOpen()) {
+        const line = kind === 'room' ? `${text}  Type /listen to hear it.` : text;
+        hiddenTerm.notice(line);
+        termHost.notice(line);
+        return;
+      }
+      if (kind === 'status') return void vscode.window.setStatusBarMessage(text, 5000);
+      if (kind === 'error') return void vscode.window.showErrorMessage(text);
+      if (kind === 'room') {
+        if (config().get<string>('notifications', 'whenHidden') === 'off') return;
+        void vscode.window.showInformationMessage(text, 'Listen').then((pick) => {
+          if (pick === 'Listen' && from) void streaming.join(from);
+        });
+        return;
+      }
+      void vscode.window.showInformationMessage(text);
+    },
   });
   context.subscriptions.push(streaming);
+  // While my room is open, the bar at the bottom says so: everything this computer plays goes out.
+  const streamBar = vscode.window.createStatusBarItem('lanChess.streaming', vscode.StatusBarAlignment.Left, 49.7);
+  streamBar.name = 'LAN Chess: Streaming';
+  streamBar.command = 'lanChess.media.focus';
+  streamBar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+  context.subscriptions.push(
+    streamBar,
+    streaming.onDidChange(() => {
+      const h = streaming.state().hosting;
+      if (!h) return streamBar.hide();
+      const n = h.listeners.length;
+      streamBar.text = `$(broadcast) Streaming${n ? ` · ${n}` : ''}`;
+      streamBar.tooltip = h.starting
+        ? 'Opening your sound room…'
+        : `Your sound room "${h.title}" is open: ${n ? `${n} listening` : 'nobody listening yet'}. Everything this computer plays goes to them. Click to see it in Media.`;
+      streamBar.show();
+    })
+  );
   const sharingTree = new SharingTree(sharing, (id) => chat.nameOf(id));
   context.subscriptions.push(sharing, sharingTree);
   const shareStart = async () => {
@@ -274,11 +312,13 @@ export async function activate(context: vscode.ExtensionContext) {
       const k = key ?? chat.chats()[0]?.key;
       if (k) hidden.open(k);
     },
+    stream: () => streaming,
   });
   context.subscriptions.push({ dispose: () => hiddenTerm.close() });
   // vschat: the same cmd screen in any cmd window outside VS Code (it connects here).
   const termHost = new TermHost(chat, dataDir, {
     media: () => media.text,
+    stream: () => streaming,
     isLocked: () => !unlocked(),
     unlock: async (pin) => {
       const r = await lock.unlock(pin);

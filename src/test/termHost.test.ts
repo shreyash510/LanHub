@@ -8,6 +8,7 @@ import { ChatNode, Msg, timing } from '../node';
 import type { MediaText } from '../media/core';
 import { CLI_FILE, CliInfo, readLines, runningIn, send, TermHost, ToCli } from '../termHost';
 import { FileState } from '../fileState';
+import { Streaming, StreamControl, StreamState } from '../stream';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lanchess-host-'));
 const nodes: ChatNode[] = [];
@@ -182,6 +183,84 @@ test('/chat shows a numbered list; a number or a name goes into that chat', asyn
   assert.ok(!b.got.some((m) => m.text === 'nobody'));
   cli.type('/exit\r');
   await until(() => cli.screen.closed, 'closed');
+});
+
+test('/stream, /listen, /leave and /volume control the sound rooms', async () => {
+  const a = await makeNode('Asha');
+  const st: StreamState = { rooms: [{ id: 'r1', name: 'Bhushan', title: 'Lo-fi music', n: 2, listening: false }], volume: 80 };
+  const calls: string[] = [];
+  const stream: StreamControl = {
+    state: () => st,
+    start: async (title) => {
+      calls.push(`start ${title}`);
+      st.hosting = { title, starting: false, listeners: [] };
+    },
+    stop: () => {
+      calls.push('stop');
+      st.hosting = undefined;
+    },
+    join: async (id) => {
+      calls.push(`join ${id}`);
+      st.rooms[0].listening = true;
+      st.listen = { id, name: 'Bhushan', title: 'Lo-fi music', state: 'on' };
+    },
+    leave: () => {
+      calls.push('leave');
+      st.listen = undefined;
+    },
+    setVolume: async (v) => {
+      st.volume = v;
+    },
+  };
+  const host = new TermHost(a.n, a.dir, { media: () => media, stream: () => stream, isLocked: () => false, unlock: async () => ({ ok: true }), changed: () => undefined });
+  await host.start();
+  hosts.push(host);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+
+  cli.type('/stream\r');
+  await until(() => cli.screen.text.includes('1. Lo-fi music'), 'rooms listed');
+  cli.type('/listen 1\r');
+  await until(() => cli.screen.text.includes('listening to "Lo-fi music"'), 'listening');
+  assert.ok(calls.includes('join r1'));
+  cli.type('/volume 40\r');
+  await until(() => cli.screen.text.includes('volume 40'), 'volume');
+  cli.type('/leave\r');
+  await until(() => cli.screen.text.includes('stopped listening'), 'left');
+  if (os.platform() === 'win32') {
+    cli.type('/stream start my music\r');
+    await until(() => cli.screen.text.includes('your room "my music" is open'), 'room open');
+    assert.ok(calls.includes('start my music'));
+    cli.type('/stream stop\r');
+    await until(() => cli.screen.text.includes('your room is closed'), 'room closed');
+  }
+  host.notice('🎧 Vinay opened a sound room: "Gaana".');
+  await until(() => cli.screen.text.includes('Vinay opened a sound room'), 'notice shown');
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed, 'closed');
+});
+
+test('Streaming without VS Code: a room opened on one computer shows on the other', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await until(() => b.n.contacts().some((x) => x.name === 'Asha'), 'b knows a');
+  const said: string[] = [];
+  const s = new Streaming(b.n, tmp, {
+    findElectron: async () => undefined,
+    store: new FileState(path.join(b.dir, 'cli-state.json')),
+    canShowNames: () => true,
+    say: (text, kind) => said.push(`${kind}: ${text}`),
+  });
+  a.n.sendStreamRoom(true, 'Lo-fi music', 0);
+  await until(() => s.state().rooms.length === 1, 'room seen');
+  assert.equal(s.state().rooms[0].name, 'Asha');
+  assert.ok(said.some((x) => x.startsWith('room: ') && x.includes('Lo-fi music')));
+  await s.setVolume(30);
+  assert.equal(s.state().volume, 30);
+  a.n.sendStreamRoom(false, 'Lo-fi music', 0);
+  await until(() => s.state().rooms.length === 0, 'room gone');
+  s.dispose();
 });
 
 test('a wrong key is refused, and a locked LAN Chess asks for the PIN', async () => {

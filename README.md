@@ -185,6 +185,9 @@ Open a room like a game room, and everyone on the network can listen to the soun
 - The sound goes straight from the room owner's computer to each listener (local network only),
   about 0.2 Mbit/s per listener. The 🔒 lock stops your listening; your own room stays open.
 - Needs Windows on the room owner's computer (to take the computer's sound). Everyone needs 0.19.0 or newer.
+- **From the cmd screen** (Hide or vschat): `/stream` shows the rooms, `/stream start lofi` opens yours, `/listen 1`
+  listens, `/leave`, `/volume 60`, `/stream stop`. When someone opens a room, a line says so there (no pop-up).
+  This works in vschat also with VS Code closed (0.20.3 or newer).
 
 ## Hide (the chat as a cmd terminal)
 
@@ -252,6 +255,10 @@ C:projects>_            ← type here and press Enter to send
 | `/next` (or `/nextplay`) | Play the next video in your last list (`/youtube` results or `/media`) |
 | `/skip` | Skip the ad: presses YouTube's own **Skip Ad** button when it shows |
 | `/save` | Save (or unsave) what is playing |
+| `/stream` | [Streaming](#streaming-sound-rooms-listen-together): your room and the sound rooms on the network, numbered |
+| `/stream start lofi`, `/stream stop` | Open your sound room (named "lofi"), or close it |
+| `/listen 2`, `/leave` | Listen to room 2 (or `/listen bhushan`), stop listening |
+| `/volume 60` | How loud a sound room plays (0–100) |
 | `/card`, `/audio` | Show the video card, or back to sound only |
 | `/help` | This list |
 
@@ -283,7 +290,8 @@ your normal cmd back.
   your PATH. **Open a new cmd window** after that (old windows don't see it yet). Terminals inside VS Code have it
   at once. It uses VS Code's own program, so VS Code must stay installed.
 - Turn it off with the setting `lanChess.vschat`. It is only for Windows.
-- Not here: screen sharing, the Zone and Streaming (use VS Code for those).
+- Streaming works here too: `/stream`, `/stream start <name>`, `/listen 1`, `/leave`.
+- Not here: screen sharing and the Zone (use VS Code for those).
 
 ## Separate window (move it anywhere, see-through)
 
