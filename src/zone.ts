@@ -16,6 +16,8 @@ import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner
  */
 
 export const MAX_ROOM_TEXT = 500;
+/** The most players any game has (Militia). */
+export const MAX_SEATS = 12;
 
 /** The games of the Zone. Rooms from before games existed are chess. */
 export type GameId = 'chess' | 'ttt' | 'ludo' | 'snake';
@@ -936,10 +938,10 @@ export function cleanInfo(x: unknown): RoomInfo | undefined {
     name: short(r.name),
     game: isGame(r.game) ? r.game : 'chess',
     state: r.state,
-    players: r.players.slice(0, 2).map(short),
+    players: r.players.slice(0, MAX_SEATS).map(short),
     watching: Number(r.watching) || 0,
     open: r.open === true,
-    size: r.size === 2 || r.size === 3 || r.size === 4 ? r.size : undefined,
+    size: Number.isInteger(r.size) && r.size! >= 2 && r.size! <= MAX_SEATS ? r.size : undefined,
   };
 }
 

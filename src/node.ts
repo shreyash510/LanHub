@@ -1614,7 +1614,8 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     const r = this.zone.view() ?? this.joined?.room;
     if (!r || r.state !== 'playing') return false;
     const me = this.store.me.id;
-    return r.ludo ? r.ludo.seats.some((s) => s?.id === me) : r.w?.id === me || r.b?.id === me;
+    const seats = (r.ludo ?? r.snake)?.seats ?? [r.w, r.b];
+    return seats.some((s) => s?.id === me);
   }
 
   /** Leave the room I am in (a waiting or finished one, or one I only watch), to create or join another. */

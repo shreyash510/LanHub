@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ChatNode, timing } from '../node';
 import { squareName } from '../chess';
+import { cleanInfo, Zone } from '../zone';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lanchess-zone-'));
 const nodes: ChatNode[] = [];
@@ -205,4 +206,30 @@ test('a finished or waiting room never blocks creating or joining; a live game d
   a.createRoom('w', 'chess');
   assert.equal(room(a)!.game, 'ttt');
   assert.match(a.zoneState().note ?? '', /Finish or leave your game first/);
+});
+
+test('a live Snake game also blocks jumping to another room', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  const c = await makeNode('Cy');
+  await a.addByAddress('127.0.0.1', b.port);
+  await c.addByAddress('127.0.0.1', b.port);
+  a.createRoom('0', 'snake', 2);
+  c.createRoom('w');
+  await until(() => b.zoneState().rooms.length === 2, 'Bob sees both rooms');
+  const id = room(a)!.id;
+  await b.zoneAct({ a: 'join', id });
+  await until(() => room(b)?.state === 'playing', 'snake started');
+  await b.zoneAct({ a: 'join', id: room(c)!.id });
+  assert.equal(room(b)!.id, id, 'still in the Snake room');
+  assert.match(b.zoneState().note!, /Finish or leave/);
+});
+
+test('the rooms list shows every player, not only two', () => {
+  const zone = new Zone('o');
+  zone.create('A', '0', 'ludo', 4);
+  const id = zone.info()!.id;
+  zone.act('b', 'B', { a: 'join', id });
+  zone.act('c', 'C', { a: 'join', id });
+  assert.deepEqual(cleanInfo(JSON.parse(JSON.stringify(zone.info())))!.players, ['A', 'B', 'C']);
 });
