@@ -147,8 +147,8 @@ The **Media** section (the same features as the vscode-media extension, now insi
   The video plays in a small window in the bottom-right corner that stays on top; drag it anywhere.
   Hover it for controls: back/forward 10 s, play/pause, seek, mute, 🔖 save, 📌 keep on top, close.
   Keys (click the card first): **Space**/**K** play/pause, **←**/**J** and **→**/**L** 10 s, **M** mute.
-- **Next** and **Skip** in the bar at the bottom of VS Code, only while the card plays (also when it is sound only).
-  **Next** plays the next one in your last list from the cmd terminal, or else in Recent and Saved. **Skip** skips the ad.
+- **Next** in the bar at the bottom of VS Code, only while the card plays (also when it is sound only).
+  It plays the next one in your last list from the cmd terminal, or else in Recent and Saved.
 - **Open YouTube:** the real youtube.com in its own window, no sign-in needed. Clicked videos play there
   (or in the card: ⚙ Appearance → *YouTube videos play in*). When the window is small, the page zooms out
   and the video fills it.
@@ -156,11 +156,12 @@ The **Media** section (the same features as the vscode-media extension, now insi
   `github.com` or `localhost:3000`. Back, Forward, Reload, Home; Ctrl+L, Alt+←/→, F5. Camera, microphone,
   location and notification requests are refused. It keeps its own cookies, separate from your normal browser.
 - **Recent** (last 20) and **Saved** (up to 500) videos with titles and pictures. Save with 🔖 or **Save**.
+  **Recent** is folded by default, so nobody sees what you watched: click **▸ Recent** to open it (it remembers).
 - **⚙ Appearance:** transparency (0–95%), darkness (0–80%), always on top, compact YouTube, where YouTube videos
   play. Applies to the card, the YouTube window and the browser, live while you drag. Settings: `lanChess.media.*`.
 - Videos whose owner blocks embedding play from the normal YouTube page inside the card instead.
 - **Ads:** when YouTube shows a **Skip Ad** button, it is pressed by itself (setting `lanChess.media.autoSkipAds`, on by
-  default), also when playing sound only. Ads without a Skip button still play: blocking them would break YouTube's
+  default), also when playing sound only. `/skip` in the cmd terminal does it by hand. Ads without a Skip button still play: blocking them would break YouTube's
   rules. For no ads at all, sign in with YouTube Premium in the YouTube window.
 - **PIN lock:** LAN Chess's PIN covers Media too. 🔒 closes the video windows; auto-lock only hides them and the
   sound goes on. Recent and Saved are hidden while locked.

@@ -300,13 +300,15 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     <div class="settings-foot"><button class="link" id="reset">Reset to default</button></div>
   </div>
 
-  <h3>
-    <span>Recent</span>
-    <span class="actions"><button class="link" id="clear" hidden>Clear</button></span>
+  <h3 id="recentHead" class="toggle" role="button" tabindex="0" title="Show or hide your recent videos" aria-expanded="false">
+    <span class="g">Recent <span id="recent-count" class="empty"></span></span>
+    <span class="actions"><button class="link" id="clear" hidden>Clear</button><span class="chev" id="recentChev">▸</span></span>
   </h3>
-
-  <ul id="recent"></ul>
-  <div class="empty" id="recent-empty">Videos you play will show up here.</div>
+  <!-- Hidden until opened (so nobody sees what you watched); the choice is remembered. -->
+  <div id="recentBox" hidden>
+    <ul id="recent"></ul>
+    <div class="empty" id="recent-empty">Videos you play will show up here.</div>
+  </div>
 
   <h3><span>Saved</span><span class="actions"><span id="saved-count" class="empty"></span></span></h3>
   <ul id="saved"></ul>
@@ -350,6 +352,21 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   showSettings(!!state.settingsOpen);
   $('gear').onclick = () => showSettings($('settings').hidden);
   $('gear').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showSettings($('settings').hidden); } };
+
+  // ---- Recent: closed unless opened (remembered) ----
+  let recentCount = 0;
+  const showRecent = (open) => {
+    $('recentBox').hidden = !open;
+    $('recentHead').classList.toggle('on', open);
+    $('recentHead').setAttribute('aria-expanded', String(open));
+    $('recentChev').textContent = open ? '▾' : '▸';
+    $('clear').hidden = !open || recentCount === 0;
+    vscode.setState({ ...(vscode.getState() || {}), recentOpen: open });
+  };
+  showRecent(!!state.recentOpen);
+  $('recentHead').onclick = (e) => { if (e.target.id !== 'clear') showRecent($('recentBox').hidden); };
+  $('recentHead').onkeydown = (e) => { if (e.target === $('recentHead') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showRecent($('recentBox').hidden); } };
+  $('clear').addEventListener('click', (e) => e.stopPropagation());
 
   const readSettings = () => ({
     transparency: Number($('transparency').value),
@@ -410,7 +427,9 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
   function renderLists({ recent, saved }) {
     $('recent').textContent = '';
     $('recent-empty').hidden = recent.length > 0;
-    $('clear').hidden = recent.length === 0;
+    recentCount = recent.length;
+    $('recent-count').textContent = recent.length ? String(recent.length) : '';
+    $('clear').hidden = $('recentBox').hidden || recent.length === 0;
     for (const it of recent) {
       $('recent').append(row(it, [
         iconButton(it.saved ? BOOKMARK_FILLED : BOOKMARK, it.saved ? 'Remove from Saved' : 'Save', it.saved ? 'on' : '',
