@@ -48,6 +48,8 @@ export async function activate(context: vscode.ExtensionContext) {
   const unlocked = () => lock.isUnlocked();
   /** Last time the user used the chat (for auto-lock). */
   let lastActive = Date.now();
+  /** True while LAN Chess locks itself (auto-lock), not by the 🔒 button. */
+  let autoLocking = false;
 
   /** The chat open in the panel (undefined = the chats list). */
   let openKey: string | undefined;
@@ -656,7 +658,8 @@ export async function activate(context: vscode.ExtensionContext) {
 
   lock.onDidChange(() => {
     syncLockContext();
-    media.lockChanged(!unlocked());
+    media.lockChanged(!unlocked(), autoLocking ? 'auto' : 'user');
+    autoLocking = false;
     if (!unlocked()) {
       // Locked: close the open chat, so nothing shows behind the lock.
       hidden.close();
@@ -668,11 +671,14 @@ export async function activate(context: vscode.ExtensionContext) {
   });
   syncLockContext();
 
-  // Auto-lock after some minutes away from the chat.
+  // Auto-lock after some minutes away from VS Code (and the chat window).
   const autoLockTimer = setInterval(() => {
-    if ((view.isVisible() && vscode.window.state.focused) || chatWindow.focused) lastActive = Date.now();
+    if (vscode.window.state.focused || chatWindow.focused) lastActive = Date.now();
     const minutes = config().get<number>('autoLockMinutes', 5);
-    if (lock.isEnabled() && unlocked() && minutes > 0 && Date.now() - lastActive > minutes * 60_000) lock.lock();
+    if (lock.isEnabled() && unlocked() && minutes > 0 && Date.now() - lastActive > minutes * 60_000) {
+      autoLocking = true; // Media then only hides its windows; the music goes on
+      lock.lock();
+    }
   }, 15_000);
   context.subscriptions.push({ dispose: () => clearInterval(autoLockTimer) });
 

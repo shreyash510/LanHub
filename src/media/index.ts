@@ -15,8 +15,11 @@ import { SidebarProvider } from './sidebar';
  * The windows run in Electron (media/player/main.js). LAN Chess's PIN lock covers Media too.
  */
 export interface Media {
-  /** Call when LAN Chess locks or unlocks: locking closes the video windows. */
-  lockChanged(locked: boolean): void;
+  /**
+   * Call when LAN Chess locks or unlocks. Locked by the user (🔒): the video windows close.
+   * Locked by itself (auto-lock): they are only hidden and the sound goes on; unlocking brings them back.
+   */
+  lockChanged(locked: boolean, by?: 'user' | 'auto'): void;
   /** Forgot PIN: forget Recent and Saved too. */
   wipe(): Promise<void>;
   /** For the cmd terminal: search, play (sound only), control, what is playing. */
@@ -208,8 +211,10 @@ export function setupMedia(
 
   return {
     text,
-    lockChanged(locked) {
-      if (locked) card.dispose(); // hide what is playing too
+    lockChanged(locked, by = 'user') {
+      if (locked && by === 'auto') card.privacy(true);
+      else if (locked) card.dispose(); // hide what is playing too
+      else card.privacy(false);
       sidebar.lockChanged();
     },
     async wipe() {

@@ -48,6 +48,11 @@ export class FloatingCard {
     if (this.proc?.connected) this.proc.send({ type: 'control', cmd, n });
   }
 
+  /** Auto-lock: hide the video windows but keep playing (false = show the same ones again). */
+  privacy(hide: boolean) {
+    if (this.proc?.connected) this.proc.send({ type: 'privacy', hide });
+  }
+
   /** What is playing (title, seconds, playing?), or undefined if nothing. */
   status(): Promise<CardStatus | undefined> {
     const proc = this.proc;

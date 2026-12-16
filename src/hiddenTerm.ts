@@ -25,14 +25,16 @@ const clock = (sec?: number) => {
 };
 
 const HELP = [
-  '  chat     type and press Enter to send',
-  '           /chats  /open 2  /open bhushan  /show (back to the normal chat)  cls',
-  '  youtube  /youtube lofi music   then  /play 2',
-  '           /media (recent and saved)  /play <link>',
-  '           /pause  /resume  /stop  /fwd [sec]  /back [sec]  /now  /save',
-  '           /card (show the video)  /audio (sound only again)',
-  '  Esc      clear the screen and hide the video',
+  '  /chat     chat mode: type and press Enter to send',
+  '            /chats  /open 2  /open bhushan  /show (back to the normal chat)  cls',
+  '  /youtube  youtube mode (chat is cut off): type words to search, a number to play',
+  '            pause  resume  stop  fwd [sec]  back [sec]  now  save  card  audio  media',
+  '            (in chat mode the same with a /: /youtube lofi, /play 2, /pause ...)',
+  '  Esc       clear the screen and hide the video',
 ];
+
+/** Words that are commands in YouTube mode (without a /). */
+const YT_WORDS = new Set(['pause', 'resume', 'play', 'stop', 'fwd', 'back', 'now', 'save', 'card', 'audio', 'media', 'help']);
 
 /**
  * Hide (default): the chat as a terminal named "cmd". It looks like a Windows
@@ -51,6 +53,8 @@ export class HiddenTerminal {
   private printed = new Set<string>();
   private picks: Pick[] = [];
   private typingSent = 0;
+  /** chat: messages show and typing sends · yt: YouTube only, the chat is cut off. */
+  private mode: 'chat' | 'yt' = 'chat';
 
   constructor(
     private readonly chat: ChatNode,
@@ -71,7 +75,7 @@ export class HiddenTerminal {
   }
   /** Is this terminal in front of the user right now? */
   get looking() {
-    return !!this.term && vscode.window.activeTerminal === this.term && vscode.window.state.focused;
+    return !!this.term && this.mode === 'chat' && vscode.window.activeTerminal === this.term && vscode.window.state.focused;
   }
 
   open(key: string) {
@@ -104,6 +108,7 @@ export class HiddenTerminal {
   }
 
   private closed() {
+    this.mode = 'chat';
     if (this.key) this.chat.sendTyping(this.key, false);
     this.term = undefined;
     this.ready = false;
@@ -144,7 +149,7 @@ export class HiddenTerminal {
 
   /** New messages since last time (call after any change). */
   refresh() {
-    if (!this.ready || !this.key) return;
+    if (!this.ready || !this.key || this.mode !== 'chat') return;
     const lines: string[] = [];
     for (const c of this.chat.chats()) {
       for (const m of this.chat.messages(c.key).slice(-50)) {
@@ -187,7 +192,7 @@ export class HiddenTerminal {
       } else if (ch >= ' ') {
         this.buf += ch;
         this.out.fire(ch);
-        if (this.key && !this.buf.startsWith('/') && Date.now() - this.typingSent > 3000) {
+        if (this.key && this.mode === 'chat' && !this.buf.startsWith('/') && Date.now() - this.typingSent > 3000) {
           this.typingSent = Date.now();
           this.chat.sendTyping(this.key, true);
         }
@@ -240,6 +245,14 @@ export class HiddenTerminal {
       void this.command(t).catch((e) => this.print([`  ${(e as Error).message}`]));
       return;
     }
+    if (this.mode === 'yt') {
+      // YouTube mode: words search, a number plays, pause/stop/... work without a /. Nothing goes to the chat.
+      this.out.fire('\r\n');
+      const first = t.split(/\s+/)[0].toLowerCase();
+      const line = /^\d+$/.test(t) || /^https?:\/\//i.test(t) ? '/play ' + t : YT_WORDS.has(first) ? '/' + t : '/youtube ' + t;
+      void this.command(line).catch((e) => this.print([`  ${(e as Error).message}`]));
+      return;
+    }
     if (!this.key) return;
     this.typingSent = 0;
     this.chat.sendTyping(this.key, false);
@@ -272,21 +285,37 @@ export class HiddenTerminal {
         const c = Number.isInteger(n) && n >= 1 ? list[n - 1] : list.find((x) => x.title.toLowerCase().startsWith(arg.toLowerCase()));
         if (!c || !arg) return this.print(['  not found. Type /chats']);
         this.key = c.key;
+        this.mode = 'chat';
         this.chat.markRead(c.key);
+        for (const m of this.chat.messages(c.key)) this.printed.add(m.mid);
         return this.print([`  now in: ${clean(c.title)}`, ...this.chat.messages(c.key).slice(-10).flatMap((m) => this.lineOf(m))]);
       }
       case 'show':
+        this.mode = 'chat';
         return this.hooks.show(this.key);
+      case 'chat': {
+        if (this.mode === 'chat') return this.print([`  chat: ${clean(this.chat.summary(this.key ?? '')?.title ?? '')}`]);
+        this.mode = 'chat';
+        this.print([`  chat: ${clean(this.chat.summary(this.key ?? '')?.title ?? '')}`]);
+        if (this.key) this.chat.markRead(this.key);
+        this.refresh(); // what came in while in YouTube mode
+        return;
+      }
       case 'youtube':
       case 'yt': {
-        if (!arg) return this.showMedia();
+        if (this.mode !== 'yt') {
+          this.mode = 'yt';
+          if (this.key) this.chat.sendTyping(this.key, false);
+          this.print(['  youtube: type words to search, a number to play, pause / stop / now. /chat goes back to chat.']);
+        }
+        if (!arg) return;
         this.print([`  searching "${clean(arg)}"...`]);
         const found = await media.search(arg);
         if (!found.length) return this.print(['  nothing found (or YouTube changed its page). A link works too: /play <link>']);
         this.picks = found.map((v) => ({ title: v.title, url: `https://www.youtube.com/watch?v=${v.id}` }));
         return this.print([
           ...found.map((v, i) => `  ${String(i + 1).padStart(2)}. ${fit(clean(v.title), 60)} ${v.live ? 'LIVE' : v.length}  ${clean(v.channel)}`),
-          '  /play <number>',
+          (this.mode === 'yt' ? '  type a number to play' : '  /play <number>'),
         ]);
       }
       case 'media':
@@ -302,7 +331,7 @@ export class HiddenTerminal {
         const url = pick?.url ?? arg;
         const err = await media.play(url, true);
         if (err) return this.print([`  ${err}`]);
-        return this.print([`  now playing (sound only): ${clean(pick?.title ?? url)}`, '  /pause  /stop  /card shows the video']);
+        return this.print([`  now playing (sound only): ${clean(pick?.title ?? url)}`, this.mode === 'yt' ? '  pause  stop  card (shows the video)  /chat (back to chat)' : '  /pause  /stop  /card shows the video']);
       }
       case 'pause':
         media.control('pause');
@@ -337,6 +366,7 @@ export class HiddenTerminal {
         return this.print([saved === undefined ? '  nothing is playing' : saved ? '  saved' : '  removed from saved']);
       }
     }
+    if (this.mode === 'yt') return this.print(['  unknown command. Type /help']);
     // Not a command: send it as a message after all (e.g. "/shrug").
     if (!this.key) return;
     const m = this.chat.sendText(this.key, text);
@@ -354,7 +384,7 @@ export class HiddenTerminal {
       ...recent.map((e) => `  ${String(++n).padStart(2)}. ${fit(clean(e.title), 70)}`),
       ...(saved.length ? ['  saved:'] : []),
       ...saved.map((e) => `  ${String(++n).padStart(2)}. ${fit(clean(e.title), 70)}`),
-      '  /play <number>',
+      (this.mode === 'yt' ? '  type a number to play' : '  /play <number>'),
     ]);
   }
 }

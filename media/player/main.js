@@ -219,6 +219,18 @@ async function control(c, n) {
     const secs = Math.max(-3600, Math.min(3600, Number(n) || 0));
     await inCard(`cmd(${JSON.stringify(c)}, ${secs}); return true;`);
 }
+/** LAN Chess auto-lock: hide every video window (the sound goes on), and bring back the same ones on unlock. */
+const hiddenForLock = new Set();
+function privacy(hide) {
+    for (const w of [win, home.win, browser.win]) {
+        if (!w || w.isDestroyed()) continue;
+        if (hide) {
+            if (w.isVisible()) { hiddenForLock.add(w); w.hide(); }
+        }
+        else if (hiddenForLock.has(w)) w.showInactive();
+    }
+    if (!hide) hiddenForLock.clear();
+}
 async function status() {
     if (!win) return { open: false };
     const s = await inCard('return status();');
@@ -322,6 +334,9 @@ void electron_1.app.whenReady().then(() => {
         }
         else if (msg?.type === 'control' && ['pause', 'resume', 'seek', 'stop', 'show', 'hide'].includes(msg.cmd)) {
             void control(msg.cmd, msg.n);
+        }
+        else if (msg?.type === 'privacy') {
+            privacy(msg.hide === true);
         }
         else if (msg?.type === 'status') {
             void status().then((s) => process.send?.({ type: 'status', req: msg.req, status: s }));

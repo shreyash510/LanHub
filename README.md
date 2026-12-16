@@ -153,7 +153,8 @@ The **Media** section (the same features as the vscode-media extension, now insi
 - **⚙ Appearance:** transparency (0–95%), darkness (0–80%), always on top, compact YouTube, where YouTube videos
   play. Applies to the card, the YouTube window and the browser, live while you drag. Settings: `lanChess.media.*`.
 - Videos whose owner blocks embedding play from the normal YouTube page inside the card instead.
-- **PIN lock:** LAN Chess's PIN covers Media too. Locking closes the video windows and hides Recent and Saved.
+- **PIN lock:** LAN Chess's PIN covers Media too. 🔒 closes the video windows; auto-lock only hides them and the
+  sound goes on. Recent and Saved are hidden while locked.
   **Forgot PIN?** also forgets Recent and Saved.
 - Uses the same Electron as the separate window. Only on your computer: nothing is shared with others.
 
@@ -179,13 +180,22 @@ C:projects>_            ← type here and press Enter to send
 - **Esc** = panic key: clears the screen and hides the video card (the sound goes on).
 - No pop-ups and no taskbar flashing while it is open.
 
+**Two modes:**
+
+- **Chat mode** (when it opens): messages show, and what you type is sent.
+- **YouTube mode**: type `/youtube` (or `/youtube lofi music`). The chat is cut off: no messages show and nothing you
+  type is sent. Just type words to search, a **number** to play it, and `pause`, `resume`, `stop`, `fwd`, `back`,
+  `now`, `save`, `card`, `audio`, `media` without a `/`. Type `/chat` to go back; messages that came in meanwhile
+  show then.
+
 **Commands** (type them and press Enter):
 
 | Command | What it does |
 |---|---|
+| `/chat` | Back to chat mode (from YouTube mode) |
 | `/chats`, `/open 2`, `/open bhushan` | List chats, switch chat |
 | `/show` | Back to the normal chat |
-| `/youtube lofi music` | Search YouTube; the results show as numbered lines |
+| `/youtube lofi music` | YouTube mode, and search; the results show as numbered lines |
 | `/play 2` | Play result 2, **sound only** (no video window) |
 | `/play <youtube link>` | Play a link, sound only |
 | `/media` | Your Recent and Saved videos as numbered lines (then `/play 3`) |
@@ -259,11 +269,14 @@ groups also **Add people**, **Members**, **Leave group**.
 Off until you turn it on: **⚙ → PIN lock → Set PIN** (4 digits, typed twice).
 
 - LAN Chess then locks **when VS Code starts**, when you click **🔒** at the top of the panel, and after
-  **5 minutes away** from the chat (setting `lanChess.autoLockMinutes`, 0 = never by itself).
+  **5 minutes away** from VS Code (setting `lanChess.autoLockMinutes`, 0 = never by itself). When it locks by
+  itself, Media's video windows are only hidden and the sound goes on; they come back when you unlock. The 🔒 button
+  closes them.
 - When locked, the panel shows only the PIN screen and the People, Zone and Sharing lists are hidden. Notifications say only
   "New message in LAN Chess", without name or text (and "Someone is sharing their screen" without the name).
   Messages still arrive and the counts still show. You must unlock before you can watch or share a screen.
-- Locking also closes the **Hide** terminal (or tab) and the Media video windows.
+- Locking also closes the **Hide** terminal (or tab). The 🔒 button closes Media's video windows; auto-lock only hides
+  them (the sound goes on).
 - After 5 wrong PINs you must wait 30 seconds, then longer each time.
 - **⚙ → PIN lock** also has **Lock now**, **Change PIN** and **Remove PIN**.
 - **Forgot PIN?** on the lock screen deletes your chat messages and shared files on this computer (so nobody can
