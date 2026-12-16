@@ -961,6 +961,20 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand('lanChess.shareStart', () => shareStart()),
     vscode.commands.registerCommand('lanChess.shareStop', () => sharing.stop()),
+    vscode.commands.registerCommand('lanChess.shareAsk', async (arg?: string | { id?: string }) => {
+      if (!unlocked()) return view.reveal();
+      let id = typeof arg === 'string' ? arg : arg?.id;
+      if (!id) {
+        const online = chat.contacts().filter((c) => c.online);
+        if (!online.length) return void vscode.window.showInformationMessage('Nobody is online right now.');
+        const pick = await vscode.window.showQuickPick(
+          online.map((c) => ({ label: '$(person) ' + c.name, id: c.id })),
+          { title: "Ask to see someone's screen", placeHolder: 'Who? They get a question and can say no.' }
+        );
+        id = pick?.id;
+      }
+      if (id) await sharing.askToSee(id);
+    }),
     vscode.commands.registerCommand('lanChess.shareShow', () => sharing.showSender()),
     vscode.commands.registerCommand('lanChess.shareWatch', (id?: string) => {
       if (!unlocked()) return view.reveal();

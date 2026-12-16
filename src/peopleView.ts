@@ -43,6 +43,8 @@ export class PeopleView implements vscode.TreeDataProvider<Person> {
     );
     item.tooltip = p.ip ? `${p.name} · ${p.ip}` : p.name;
     item.command = { command: 'lanChess.openChat', title: 'Chat', arguments: [`d:${p.id}`] };
+    // Online people get a 🖥 button: ask to see their screen.
+    item.contextValue = p.online ? 'personOnline' : 'person';
     return item;
   }
 

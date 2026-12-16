@@ -106,6 +106,10 @@ the same network, live.
 - **Start:** click **Share my screen…**, tick who can watch (people or whole groups), then pick your **whole screen** or
   **one window**. A small **Sharing — Stop** bar stays in the corner of your screen while you share.
 - **Who can watch:** only the people you picked. Nobody else is told, and their requests are refused.
+- **Ask to see someone's screen:** click **Ask to see someone's screen…** in **Sharing** (or the 🖥 button next to an
+  online person in **People**). They get "**X wants to see your screen** — Share my screen / No". If they say yes, they
+  pick a screen and it opens on your side by itself; if they say no, you are told. Then you can **Ask for control** too.
+  (While their LAN Chess is locked, the answer is no.)
 - **Watching:** when someone shares with you, a note pops up with **Watch**, and they show under **Shared with you**.
   Click to open their screen in its own window. **Double-click** it for full screen.
 - **While sharing:** the sidebar shows how many people are watching (hover to see who). Click **Stop sharing**

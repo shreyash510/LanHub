@@ -27,6 +27,11 @@ export class Sharing {
   /** Who is sharing with me (sharer id → …). Forgotten if not heard from for a while. */
   private incoming = new Map<string, IncomingShare>();
   private told = new Set<string>();
+  /** People I asked to share their screen (id → when). Their screen opens by itself when they say yes. */
+  private asked = new Map<string, number>();
+  /** People whose "can I see your screen?" is on my screen now, and when each last asked. */
+  private asking = new Set<string>();
+  private askedAt = new Map<string, number>();
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private expireTimer: NodeJS.Timeout;
@@ -133,6 +138,47 @@ export class Sharing {
     this.changed.fire();
   }
 
+  // ── Asking to see someone's screen ──
+
+  /** Ask someone to share their screen with me. */
+  async askToSee(id: string) {
+    this.asked.set(id, Date.now());
+    try {
+      await this.node.sendSig(id, { kind: 'ask' });
+    } catch (e) {
+      this.asked.delete(id);
+      void vscode.window.showErrorMessage(`Could not ask: ${(e as Error).message}`);
+      return;
+    }
+    void vscode.window.showInformationMessage(
+      `Asked ${this.node.nameOf(id)} to share their screen. It opens here when they say yes.`
+    );
+  }
+
+  private onAsk(from: string) {
+    const no = (why: string) => void this.node.sendSig(from, { kind: 'askNo', why }).catch(() => undefined);
+    // Locked: nobody may know who is asking, and the PIN must come first. Say no quietly.
+    if (!this.hooks.canShowNames()) return no('busy');
+    if (this.asking.has(from) || Date.now() - (this.askedAt.get(from) ?? 0) < 15_000) return;
+    this.asking.add(from);
+    this.askedAt.set(from, Date.now());
+    const name = this.node.nameOf(from);
+    void vscode.window
+      .showInformationMessage(`🖥 ${name} wants to see your screen.`, 'Share my screen', 'No')
+      .then(async (pick) => {
+        this.asking.delete(from);
+        if (pick !== 'Share my screen') return no('no');
+        if (this.sender && this.title) {
+          // Already sharing: just let them watch too.
+          if (!this.audience.includes(from)) this.audience.push(from);
+          this.announce(true);
+          this.changed.fire();
+        } else {
+          await this.start([from]);
+        }
+      });
+  }
+
   // ── Watching someone ──
 
   async watch(sharer: string) {
@@ -173,6 +219,13 @@ export class Sharing {
     const isNew = !this.incoming.has(from);
     this.incoming.set(from, { title: title || 'Screen', at: Date.now() });
     if (isNew) this.changed.fire();
+    // I asked for this: open it by itself.
+    if (isNew && this.asked.has(from) && Date.now() - this.asked.get(from)! < 5 * 60_000) {
+      this.asked.delete(from);
+      this.told.add(from);
+      void this.watch(from);
+      return;
+    }
     if (!this.told.has(from) && this.hooks.notificationsOn()) {
       this.told.add(from);
       const text = this.hooks.canShowNames()
@@ -195,6 +248,13 @@ export class Sharing {
       this.sender.send({ type: 'offer', from, name: this.node.nameOf(from), sdp: String(data.sdp ?? '') });
     } else if (data.kind === 'answer') {
       this.viewers.get(from)?.send({ type: 'answer', sdp: String(data.sdp ?? '') });
+    } else if (data.kind === 'ask') {
+      this.onAsk(from);
+    } else if (data.kind === 'askNo') {
+      if (!this.asked.delete(from)) return;
+      void vscode.window.showInformationMessage(
+        data.why === 'busy' ? `${this.node.nameOf(from)} can't share right now.` : `${this.node.nameOf(from)} said no.`
+      );
     } else if (data.kind === 'bye') {
       if (this.sender) this.sender.send({ type: 'bye', from });
       this.viewers.get(from)?.send({ type: 'ended' });
@@ -221,13 +281,14 @@ export class Sharing {
   }
 }
 
-type SigData = { kind?: 'offer' | 'answer' | 'bye'; sdp?: string };
+type SigData = { kind?: 'offer' | 'answer' | 'bye' | 'ask' | 'askNo'; sdp?: string; why?: string };
 type SenderMsg = { type?: string; title?: string; to?: string; sdp?: string; ids?: unknown[] };
 
 // ───────────────────────────── The Sharing list in the sidebar ─────────────────────────────
 
 type Node =
   | { kind: 'start' }
+  | { kind: 'ask' }
   | { kind: 'mine' }
   | { kind: 'stop' }
   | { kind: 'section' }
@@ -263,7 +324,7 @@ export class SharingTree implements vscode.TreeDataProvider<Node> {
     if (this.locked) return [];
     if (!n) {
       const top: Node[] = this.sharing.isSharing ? [{ kind: 'mine' }, { kind: 'stop' }] : [{ kind: 'start' }];
-      return [...top, { kind: 'section' }];
+      return [...top, { kind: 'ask' }, { kind: 'section' }];
     }
     if (n.kind === 'section') {
       const list = this.sharing.shares();
@@ -279,6 +340,13 @@ export class SharingTree implements vscode.TreeDataProvider<Node> {
         it.iconPath = new vscode.ThemeIcon('device-desktop');
         it.tooltip = 'Pick who can watch, then your whole screen or one window.';
         it.command = { command: 'lanChess.shareStart', title: 'Share' };
+        return it;
+      }
+      case 'ask': {
+        const it = new vscode.TreeItem("Ask to see someone's screen…");
+        it.iconPath = new vscode.ThemeIcon('eye');
+        it.tooltip = 'They get a question; when they say yes, their screen opens here. Then you can ask for control too.';
+        it.command = { command: 'lanChess.shareAsk', title: 'Ask' };
         return it;
       }
       case 'mine': {
