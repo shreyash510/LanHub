@@ -949,6 +949,13 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand('lanChess.popOut', () => popOut()),
+    // Media's eye: listen from the cmd terminal (media mode), video card hidden, sidebar out of sight.
+    vscode.commands.registerCommand('lanChess.mediaHide', async () => {
+      if (!unlocked()) return view.reveal();
+      media.text.control('hide');
+      hiddenTerm.open(hiddenTerm.chatKey ?? openKey ?? chat.chats()[0]?.key, 'yt');
+      await vscode.commands.executeCommand('workbench.view.explorer');
+    }),
     vscode.commands.registerCommand('lanChess.hide', async () => {
       if (!unlocked()) return view.reveal();
       const asTab = config().get<string>('hide.style', 'terminal') === 'tab';

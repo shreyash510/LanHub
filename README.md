@@ -182,12 +182,14 @@ C:projects>_            ← type here and press Enter to send
 - **Esc** = panic key: clears the screen and hides the video card (the sound goes on).
 - No pop-ups and no taskbar flashing while it is open.
 
-**Two modes:**
+**Two modes**, shown at the start of the prompt like a Python `(venv)`: `(chat) C:projects>` or `(media) C:projects>`.
 
-- **Chat mode** (when it opens): messages show, and what you type is sent.
-- **YouTube mode**: type `/youtube` (or `/youtube lofi music`). The chat is cut off: no messages show and nothing you
+- **Chat mode** (when it opens from the Chat panel): messages show, and what you type is sent.
+- **Media mode**: type `/youtube` (or `/youtube lofi music`, or `/media`). The chat is cut off: no messages show and nothing you
   type is sent. Plain text searches YouTube; then `/play 2`. Type `/chat` to go back; messages that came in meanwhile
   show then.
+- **👁 on the Media section** opens the terminal straight in media mode: the video card is hidden (the sound goes on)
+  and the sidebar goes back to the Explorer.
 - **Every action starts with `/`** (`/play`, `/pause`, `/cls` …). Plain text is only a message (chat mode) or
   search words (YouTube mode).
 

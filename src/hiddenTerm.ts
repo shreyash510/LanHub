@@ -26,7 +26,7 @@ const clock = (sec?: number) => {
 
 /** All commands: name, what goes after it, what it does. Typing "/" lists them; Tab fills them in. */
 const COMMANDS = [
-  ['/youtube', '[words]', 'YouTube mode (chat cut off), and search'],
+  ['/youtube', '[words]', 'media mode (chat cut off), and search YouTube'],
   ['/play', '<number|link>', 'play, sound only (/play alone = resume)'],
   ['/pause', '', 'pause'],
   ['/resume', '', 'go on playing'],
@@ -34,12 +34,12 @@ const COMMANDS = [
   ['/now', '', 'what is playing'],
   ['/fwd', '[sec]', 'jump forward (10 s)'],
   ['/back', '[sec]', 'jump back (10 s)'],
-  ['/chat', '', 'back to chat mode'],
+  ['/chat', '', 'chat mode'],
   ['/chats', '', 'list chats'],
   ['/open', '<number|name>', 'switch chat'],
   ['/card', '', 'show the video'],
   ['/audio', '', 'sound only again'],
-  ['/media', '', 'recent and saved videos'],
+  ['/media', '', 'media mode, with recent and saved videos'],
   ['/save', '', 'save what is playing'],
   ['/show', '', 'back to the normal chat panel'],
   ['/cls', '', 'clear the screen'],
@@ -50,7 +50,7 @@ const COMMANDS = [
 const HELP = [
   '  /chat     chat mode: plain text is sent as a message',
   '            /chats  /open 2  /open bhushan  /show (back to the normal chat)  /cls',
-  '  /youtube  youtube mode (chat is cut off): plain text searches',
+  '  /youtube  media mode (chat is cut off): plain text searches YouTube',
   '            /play 2  /play <link>  /pause  /resume  /stop  /fwd [sec]  /back [sec]',
   '            /now  /save  /card (show the video)  /audio (sound only)  /media (recent and saved)',
   '  Esc       clear the screen and hide the video',
@@ -98,9 +98,11 @@ export class HiddenTerminal {
     return !!this.term && this.mode === 'chat' && vscode.window.activeTerminal === this.term && vscode.window.state.focused;
   }
 
-  open(key: string) {
+  /** mode 'yt': open (or switch) straight into media mode (from the Media section's eye button). */
+  open(key: string | undefined, mode: 'chat' | 'yt' = 'chat') {
     if (this.term) {
-      if (key !== this.key) {
+      if (mode === 'yt') this.enterMedia();
+      else if (key && key !== this.key) {
         this.key = key;
         this.print([`  now in: ${clean(this.chat.summary(key)?.title ?? '')}`]);
       }
@@ -108,6 +110,7 @@ export class HiddenTerminal {
       return;
     }
     this.key = key;
+    this.mode = mode;
     const pty: vscode.Pseudoterminal = {
       onDidWrite: this.out.event,
       open: () => {
@@ -137,8 +140,17 @@ export class HiddenTerminal {
 
   // ── Screen ──
 
+  /** The prompt, with the mode in front like a Python "(venv)": "(chat) C:\projects>" or "(media) C:\projects>". */
   private cwd() {
-    return (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir()) + '>';
+    return `(${this.mode === 'yt' ? 'media' : 'chat'}) ` + (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir()) + '>';
+  }
+
+  /** Switch to media mode (chat cut off). */
+  private enterMedia() {
+    if (this.mode === 'yt') return;
+    this.mode = 'yt';
+    if (this.key) this.chat.sendTyping(this.key, false);
+    this.print(['  media: type words to search YouTube, then /play 2. /pause /stop /now. /chat goes back to chat.']);
   }
 
   /** Print lines above the line being typed, then put the typing back. */
@@ -152,7 +164,12 @@ export class HiddenTerminal {
     this.out.fire(`Microsoft Windows [Version ${ver}]\r\n(c) Microsoft Corporation. All rights reserved.\r\n\r\n`);
     // Everything that exists now counts as printed; only the open chat's last lines are shown.
     for (const c of this.chat.chats()) for (const m of this.chat.messages(c.key)) this.printed.add(m.mid);
-    const lines = this.key ? this.chat.messages(this.key).slice(-20).flatMap((m) => this.lineOf(m)) : [];
+    const lines =
+      this.mode === 'yt'
+        ? ['  media: type words to search YouTube, then /play 2. /pause /stop /now. /chat goes back to chat.']
+        : this.key
+          ? this.chat.messages(this.key).slice(-20).flatMap((m) => this.lineOf(m))
+          : [];
     this.out.fire(lines.map((l) => l + '\r\n').join('') + this.cwd());
   }
 
@@ -365,11 +382,7 @@ export class HiddenTerminal {
       }
       case 'youtube':
       case 'yt': {
-        if (this.mode !== 'yt') {
-          this.mode = 'yt';
-          if (this.key) this.chat.sendTyping(this.key, false);
-          this.print(['  youtube: type words to search, then /play 2. /pause /stop /now. /chat goes back to chat.']);
-        }
+        this.enterMedia();
         if (!arg) return;
         this.print([`  searching "${clean(arg)}"...`]);
         const found = await media.search(arg);
@@ -381,6 +394,7 @@ export class HiddenTerminal {
         ]);
       }
       case 'media':
+        this.enterMedia();
         return this.showMedia();
       case 'play': {
         if (!arg) {
