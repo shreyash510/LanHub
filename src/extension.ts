@@ -9,6 +9,7 @@ import { Taskbar } from './taskbar';
 import { ChatWindow, themeCss } from './chatWindow';
 import { ZoneTree } from './zoneTree';
 import { Sharing, SharingTree } from './share';
+import { setupMedia } from './media';
 import { isValidPin, PinLock } from './pinLock';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
@@ -613,13 +614,19 @@ export async function activate(context: vscode.ExtensionContext) {
     );
     if (ok !== 'Delete my chats and remove PIN') return;
     chat.wipeHistory();
+    await media.wipe();
     await lock.removePin();
     openKey = undefined;
     zoneOpen = false;
     update();
   };
+  // ── Media: videos in a floating card, YouTube and a small browser (from vscode-media) ──
+  const media = setupMedia(context, dataDir, { isLocked: () => !unlocked(), openLock: () => view.reveal() });
+  context.subscriptions.push({ dispose: () => media.dispose() });
+
   lock.onDidChange(() => {
     syncLockContext();
+    media.lockChanged(!unlocked());
     if (!unlocked()) {
       // Locked: close the open chat, so nothing shows behind the lock.
       openKey = undefined;

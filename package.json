@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -48,6 +48,12 @@
         {
           "id": "lanChess.sharing",
           "name": "Sharing",
+          "size": 1
+        },
+        {
+          "type": "webview",
+          "id": "lanChess.media",
+          "name": "Media",
           "size": 1
         }
       ]
@@ -145,6 +151,28 @@
         "command": "lanChess.shareShow",
         "title": "Show my sharing bar",
         "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.mediaOpenUrl",
+        "title": "Media: Play a Video Link",
+        "category": "LAN Chess",
+        "icon": "$(play)"
+      },
+      {
+        "command": "lanChess.mediaYouTube",
+        "title": "Media: Open YouTube",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.mediaBrowser",
+        "title": "Media: Open Browser",
+        "category": "LAN Chess"
+      },
+      {
+        "command": "lanChess.mediaAppearance",
+        "title": "Media: Appearance (Transparency & Darkness)",
+        "category": "LAN Chess",
+        "icon": "$(settings-gear)"
       }
     ],
     "keybindings": [
@@ -200,6 +228,16 @@
           "command": "lanChess.shareStart",
           "when": "view == lanChess.sharing",
           "group": "navigation@0"
+        },
+        {
+          "command": "lanChess.mediaOpenUrl",
+          "when": "view == lanChess.media",
+          "group": "navigation@0"
+        },
+        {
+          "command": "lanChess.mediaAppearance",
+          "when": "view == lanChess.media",
+          "group": "navigation@1"
         }
       ]
     },
@@ -256,6 +294,43 @@
           "type": "boolean",
           "default": true,
           "description": "Keep the separate chat window above other windows."
+        },
+        "lanChess.media.transparency": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 95,
+          "description": "Media: how see-through the floating card, the YouTube window and the browser are, in percent (0 = solid)."
+        },
+        "lanChess.media.darkness": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 80,
+          "description": "Media: how much to darken the floating card, the YouTube window and the browser, in percent."
+        },
+        "lanChess.media.alwaysOnTop": {
+          "type": "boolean",
+          "default": true,
+          "description": "Media: keep the floating card, the YouTube window and the browser above other windows."
+        },
+        "lanChess.media.youtubeCompact": {
+          "type": "boolean",
+          "default": true,
+          "description": "Media: when the YouTube window is small, zoom the page out and let the playing video fill the window."
+        },
+        "lanChess.media.youtubeVideosIn": {
+          "type": "string",
+          "enum": [
+            "window",
+            "card"
+          ],
+          "enumDescriptions": [
+            "Play in the YouTube window itself",
+            "Play in the floating card"
+          ],
+          "default": "window",
+          "description": "Media: where videos clicked in the YouTube window play."
         }
       }
     }

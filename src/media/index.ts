@@ -1,0 +1,195 @@
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { FloatingCard } from './floatingCard';
+import { History } from './history';
+import { providers, resolve } from './providers/registry';
+import { cardUrl, PlayerServer } from './server';
+import { CardSettings, DEFAULT_SETTINGS, normalizeSettings, SECTION } from './settings';
+import { SidebarProvider } from './sidebar';
+
+/**
+ * The Media section (brought over from vscode-media): play YouTube in a small
+ * floating card, open youtube.com or a small browser in their own windows,
+ * Recent and Saved videos, and appearance (transparency, darkness, on top).
+ * The windows run in Electron (media/player/main.js). LAN Chess's PIN lock covers Media too.
+ */
+export interface Media {
+  /** Call when LAN Chess locks or unlocks: locking closes the video windows. */
+  lockChanged(locked: boolean): void;
+  /** Forgot PIN: forget Recent and Saved too. */
+  wipe(): Promise<void>;
+  dispose(): void;
+}
+
+export function setupMedia(
+  context: vscode.ExtensionContext,
+  storageDir: string,
+  hooks: { isLocked: () => boolean; openLock: () => void }
+): Media {
+  const log = vscode.window.createOutputChannel('LAN Chess Media');
+  const server = new PlayerServer(path.join(context.extensionPath, 'media', 'player'));
+  const history = new History(context.globalState, 'lanChess.media.recent', 20);
+  const saved = new History(context.globalState, 'lanChess.media.saved', 500);
+  const card = new FloatingCard(context.extensionPath, storageDir, log, {
+    onPlayedFromHome: (watchUrl) => void recordPlayed(watchUrl),
+    onToggleSave: (watchUrl) => void toggleSave(watchUrl),
+  });
+
+  const readSettings = (): CardSettings => {
+    const c = vscode.workspace.getConfiguration(SECTION);
+    return normalizeSettings({
+      transparency: c.get('transparency'),
+      darkness: c.get('darkness'),
+      alwaysOnTop: c.get('alwaysOnTop'),
+      youtubeCompact: c.get('youtubeCompact'),
+      youtubeVideosIn: c.get('youtubeVideosIn'),
+    });
+  };
+  const writeSettings = async (s: CardSettings) => {
+    const c = vscode.workspace.getConfiguration(SECTION);
+    const g = vscode.ConfigurationTarget.Global;
+    // Defaults are stored as "unset", so settings.json stays clean.
+    for (const k of Object.keys(DEFAULT_SETTINGS) as (keyof CardSettings)[]) {
+      await c.update(k, s[k] === DEFAULT_SETTINGS[k] ? undefined : s[k], g);
+    }
+  };
+
+  const unsupported = () => `Not a supported link. Supported: ${providers.map((p) => p.label).join(', ')}`;
+  /** Canonical page URL (key for Saved), e.g. https://www.youtube.com/watch?v=ID */
+  const canonical = (url: string): string | undefined => {
+    const m = resolve(url);
+    return m && m.provider.getWatchUrl(m.item);
+  };
+  const savedIds = (): string[] =>
+    saved.items().flatMap((e) => {
+      const m = resolve(e.url);
+      return m ? [m.item.id] : [];
+    });
+
+  /** Adds a link to `list` and fills in its title in the background. */
+  const addToList = async (list: History, url: string, key: string) => {
+    const match = resolve(url);
+    if (!match) return;
+    const { provider, item } = match;
+    const known = [...history.items(), ...saved.items()].find((e) => canonical(e.url) === canonical(url) && e.title !== item.id)?.title;
+    await list.add({ url: key, provider: provider.label, title: known ?? item.id, thumbnail: provider.getThumbnail?.(item) });
+    if (!known) {
+      void provider.fetchTitle?.(item).then((title) => {
+        if (title && list.has(key)) void list.update(key, { title });
+      });
+    }
+  };
+  const recordPlayed = (url: string) => addToList(history, url, url.trim());
+  const saveUrl = async (url: string): Promise<string | undefined> => {
+    const key = canonical(url);
+    if (!key) return unsupported();
+    await addToList(saved, url, key);
+    return undefined;
+  };
+  const toggleSave = async (url: string) => {
+    const key = canonical(url);
+    if (!key) return;
+    if (saved.has(key)) await saved.remove(key);
+    else await addToList(saved, url, key);
+  };
+
+  /** Plays a link in the floating card. Returns an error message, or undefined. */
+  const playUrl = async (url: string): Promise<string | undefined> => {
+    if (hooks.isLocked()) return 'LAN Chess is locked.';
+    const match = resolve(url);
+    if (!match) return unsupported();
+    try {
+      const port = await server.start();
+      await card.play(cardUrl(port, match.provider.id, match.item.id, match.item.startSeconds));
+    } catch (err) {
+      return `Could not start the player (${String(err)})`;
+    }
+    await recordPlayed(url);
+    return undefined;
+  };
+  const openHome = async () => {
+    if (hooks.isLocked()) return hooks.openLock();
+    try {
+      const port = await server.start();
+      await card.openHome(`http://127.0.0.1:${port}/card/youtube`);
+    } catch (err) {
+      void vscode.window.showErrorMessage(`LAN Chess Media: could not open YouTube (${String(err)})`);
+    }
+  };
+  const openBrowser = async () => {
+    if (hooks.isLocked()) return hooks.openLock();
+    await card.openBrowser();
+  };
+  const openUrl = async () => {
+    if (hooks.isLocked()) return hooks.openLock();
+    const url = await vscode.window.showInputBox({
+      title: 'Media: Play a video',
+      prompt: `Paste a video link (supported: ${providers.map((p) => p.label).join(', ')})`,
+      placeHolder: 'https://www.youtube.com/watch?v=...',
+      ignoreFocusOut: true,
+      validateInput: (v) => (!v.trim() || resolve(v) ? undefined : unsupported()),
+    });
+    if (!url) return;
+    const error = await playUrl(url);
+    if (error) void vscode.window.showErrorMessage(`LAN Chess Media: ${error}`);
+  };
+
+  card.applySettings(readSettings());
+  const syncSaved = () => card.setSavedIds(savedIds());
+  syncSaved();
+  saved.onDidChange(syncSaved);
+
+  const sidebar = new SidebarProvider({
+    isLocked: hooks.isLocked,
+    openLock: hooks.openLock,
+    history,
+    saved,
+    canonical,
+    play: playUrl,
+    save: saveUrl,
+    toggleSave,
+    getSettings: readSettings,
+    previewSettings: (s) => card.applySettings(s),
+    saveSettings: async (s) => {
+      card.applySettings(s); // apply right away; don't wait for the settings write
+      try {
+        await writeSettings(s);
+      } catch (err) {
+        log.appendLine(`[ext] could not save settings: ${String(err)}`);
+      }
+    },
+    openHome,
+    openBrowser,
+  });
+
+  context.subscriptions.push(
+    log,
+    vscode.window.registerWebviewViewProvider(SidebarProvider.viewId, sidebar),
+    vscode.commands.registerCommand('lanChess.mediaOpenUrl', openUrl),
+    vscode.commands.registerCommand('lanChess.mediaYouTube', openHome),
+    vscode.commands.registerCommand('lanChess.mediaBrowser', openBrowser),
+    vscode.commands.registerCommand('lanChess.mediaAppearance', () => (hooks.isLocked() ? hooks.openLock() : sidebar.toggleSettings())),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration(SECTION)) {
+        card.applySettings(readSettings());
+        sidebar.refreshSettings();
+      }
+    })
+  );
+
+  return {
+    lockChanged(locked) {
+      if (locked) card.dispose(); // hide what is playing too
+      sidebar.lockChanged();
+    },
+    async wipe() {
+      card.dispose();
+      await history.clear();
+      await saved.clear();
+    },
+    dispose() {
+      card.dispose();
+      server.dispose();
+    },
+  };
+}

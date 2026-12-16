@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline';">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #1f1f1f; color: #ddd; font: 13px "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; }
+  .bar { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 8px; box-sizing: border-box; border-bottom: 1px solid #333; }
+  button { all: unset; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; cursor: pointer; flex: none; }
+  button:hover:not(:disabled) { background: #3a3a3a; }
+  button:disabled { opacity: .35; cursor: default; }
+  button svg { width: 16px; height: 16px; fill: #ddd; }
+  form { flex: 1; min-width: 60px; display: flex; }
+  input { flex: 1; min-width: 0; height: 28px; padding: 0 12px; border: 1px solid #3c3c3c; border-radius: 14px; background: #2b2b2b; color: #eee; font: inherit; outline: none; user-select: text; }
+  input:focus { border-color: #3794ff; background: #252526; }
+  #spinner { width: 14px; height: 14px; border: 2px solid #555; border-top-color: #3794ff; border-radius: 50%; animation: spin .8s linear infinite; flex: none; visibility: hidden; }
+  #spinner.on { visibility: visible; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="back" title="Back (Alt+Left)" disabled><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+  <button id="fwd" title="Forward (Alt+Right)" disabled><svg viewBox="0 0 24 24"><path d="M8.6 18.6 10 20l8-8-8-8-1.4 1.4 6.6 6.6z"/></svg></button>
+  <button id="reload" title="Reload (F5)"><svg viewBox="0 0 24 24"><path d="M17.7 6.3A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4z"/></svg></button>
+  <button id="home" title="Home"><svg viewBox="0 0 24 24"><path d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3z"/></svg></button>
+  <form id="form"><input id="addr" spellcheck="false" autocomplete="off" placeholder="Search Google or type a website"></form>
+  <div id="spinner"></div>
+</div>
+<script>
+  const api = window.browserApi;
+  const $ = (id) => document.getElementById(id);
+  let editing = false;
+
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); api.go($('addr').value); $('addr').blur(); });
+  $('addr').addEventListener('focus', () => { editing = true; setTimeout(() => $('addr').select(), 0); });
+  $('addr').addEventListener('blur', () => { editing = false; });
+  $('addr').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('addr').blur(); api.focusPage(); } });
+  $('back').onclick = () => api.back();
+  $('fwd').onclick = () => api.forward();
+  $('reload').onclick = () => api.reload();
+  $('home').onclick = () => api.home();
+
+  api.onState((s) => {
+    $('back').disabled = !s.canGoBack;
+    $('fwd').disabled = !s.canGoForward;
+    $('spinner').classList.toggle('on', !!s.loading);
+    if (!editing && typeof s.url === 'string') $('addr').value = s.url;
+  });
+  api.onFocusAddress(() => $('addr').focus());
+</script>
+</body>
+</html>

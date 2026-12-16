@@ -1,7 +1,8 @@
 # LAN Chess (VS Code extension)
 
 Chat with people and groups on the same Wi-Fi or office network, right inside VS Code, like WhatsApp.
-No server, no sign-up, no IP or code needed. Play games in the **Zone**, and show your screen live with **Sharing**.
+No server, no sign-up, no IP or code needed. Play games in the **Zone**, show your screen live with **Sharing**,
+and watch videos in a small floating window with **Media**.
 
 ## Getting started
 
@@ -10,8 +11,8 @@ No server, no sign-up, no IP or code needed. Play games in the **Zone**, and sho
 3. Everyone on the same network who has LAN Chess open shows up in your list **by themselves**.
 4. Click a person to chat. Click **←** to go back to the list.
 
-The sidebar has four sections: **Chat** (your chats and groups), **People** (who is on the network),
-**Zone** (games) and **Sharing** (show your screen, or watch someone else's).
+The sidebar has five sections: **Chat** (your chats and groups), **People** (who is on the network),
+**Zone** (games), **Sharing** (show your screen, or watch someone else's) and **Media** (videos and a small browser).
 
 The first time, Windows may ask about the firewall: allow **Private networks**, or others cannot find you.
 
@@ -126,6 +127,28 @@ the same network, live.
   **Windows key**) are not sent.
 - Uses the same Electron as the separate window. Everyone needs a version with Sharing (0.12.0 or newer);
   remote control needs 0.13.0 or newer on both computers.
+
+## Media (videos in a floating card, YouTube, a small browser)
+
+The **Media** section (the same features as the vscode-media extension, now inside LAN Chess):
+
+- **Play a video:** paste a YouTube link and click **▶ Play in floating card** (or the ▶ at the top of the section).
+  The video plays in a small window in the bottom-right corner that stays on top; drag it anywhere.
+  Hover it for controls: back/forward 10 s, play/pause, seek, mute, 🔖 save, 📌 keep on top, close.
+  Keys (click the card first): **Space**/**K** play/pause, **←**/**J** and **→**/**L** 10 s, **M** mute.
+- **Open YouTube:** the real youtube.com in its own window, no sign-in needed. Clicked videos play there
+  (or in the card: ⚙ Appearance → *YouTube videos play in*). When the window is small, the page zooms out
+  and the video fills it.
+- **Open Browser:** a small browser with an address bar: type words to search Google, or a site like
+  `github.com` or `localhost:3000`. Back, Forward, Reload, Home; Ctrl+L, Alt+←/→, F5. Camera, microphone,
+  location and notification requests are refused. It keeps its own cookies, separate from your normal browser.
+- **Recent** (last 20) and **Saved** (up to 500) videos with titles and pictures. Save with 🔖 or **Save**.
+- **⚙ Appearance:** transparency (0–95%), darkness (0–80%), always on top, compact YouTube, where YouTube videos
+  play. Applies to the card, the YouTube window and the browser, live while you drag. Settings: `lanChess.media.*`.
+- Videos whose owner blocks embedding play from the normal YouTube page inside the card instead.
+- **PIN lock:** LAN Chess's PIN covers Media too. Locking closes the video windows and hides Recent and Saved.
+  **Forgot PIN?** also forgets Recent and Saved.
+- Uses the same Electron as the separate window. Only on your computer: nothing is shared with others.
 
 ## Separate window (move it anywhere, see-through)
 
@@ -243,6 +266,8 @@ After that, new versions come through **Updates from a colleague**.
   the picture with WebRTC; LAN Chess only carries the short setup messages). Remote control goes over a WebRTC
   data channel; `media/share/input.ps1` does the mouse and keys with Windows' SendInput, and is started only
   after the sharer clicks Allow.
+- `src/media/` + `media/player/`: the Media section (from vscode-media): the sidebar page, Recent/Saved, a small
+  local web server for the YouTube player page, and the Electron windows (card, YouTube, browser).
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.
