@@ -122,6 +122,9 @@ export class HiddenTerminal {
       },
       close: () => this.closed(),
       handleInput: (d) => this.input(d),
+      setDimensions: (d) => {
+        this.cols = Math.max(20, d.columns);
+      },
     };
     this.term = vscode.window.createTerminal({ name: this.hooks.name(), pty, iconPath: new vscode.ThemeIcon('terminal-cmd'), isTransient: true });
     this.term.show(false);
@@ -159,7 +162,9 @@ export class HiddenTerminal {
   /** Print lines above the line being typed, then put the typing back. */
   private print(lines: string[]) {
     if (!this.ready) return;
-    this.out.fire('\r\x1b[K' + lines.map((l) => l + '\r\n').join('') + this.cwd() + this.buf);
+    // Clear the suggestion box (if any), print, then the typing line again.
+    this.out.fire('\r\x1b[J' + lines.map((l) => l + '\r\n').join(''));
+    this.redraw();
   }
 
   private start() {
@@ -228,16 +233,14 @@ export class HiddenTerminal {
         }
       } else if (ch === '\x03') {
         this.buf = '';
-        this.out.fire('^C\r\n' + this.cwd());
+        this.menuOn = false;
+        this.out.fire('\x1b[J^C\r\n' + this.cwd());
       } else if (ch === '\t') {
         this.complete();
       } else if (ch >= ' ') {
         this.buf += ch;
-        if (this.buf === '/') {
-          // Typed "/": show every command.
-          this.print(this.commandList(COMMANDS));
-          this.redraw();
-        } else if (this.buf.startsWith('/') && !this.buf.includes(' ')) this.redraw();
+        // Typing a command: redraw (dimmed hint + suggestion box). Otherwise just show the letter.
+        if (this.buf.startsWith('/') || this.menuOn) this.redraw();
         else this.out.fire(ch);
         if (this.key && this.mode === 'chat' && !this.buf.startsWith('/') && Date.now() - this.typingSent > 3000) {
           this.typingSent = Date.now();
@@ -247,10 +250,33 @@ export class HiddenTerminal {
     }
   }
 
-  /** The line being typed; while typing a command, the rest of the best match shows dimmed (Tab fills it in). */
+  /** Are suggestions showing after the cursor? */
+  private menuOn = false;
+  /** Terminal width (VS Code tells us). */
+  private cols = 80;
+
+  /**
+   * The line being typed. While typing a command, suggestions show dimmed AFTER the cursor, on the same
+   * line (never extra lines, so the history never moves): the rest of the best match (Tab fills it in),
+   * then the other matches, or what the command does. They go away once the line is a whole command,
+   * after Tab, on Enter, and when the "/" is deleted.
+   */
   private redraw() {
-    const hint = this.hint();
-    this.out.fire('\r\x1b[K' + this.cwd() + this.buf + (hint ? `\x1b[2m${hint}\x1b[0m\x1b[${[...hint].length}D` : ''));
+    const typed = this.buf.toLowerCase();
+    const found = this.matches();
+    let tail = '';
+    if (found.length && !found.some((c) => c[0] === typed)) {
+      const hint = this.hint();
+      const rest = found.length === 1 ? found[0][2] : found.slice(hint ? 1 : 0).map((c) => c[0].slice(1)).join(' ');
+      tail = hint + '  ' + rest;
+    }
+    // Keep it on one line.
+    const room = Math.max(0, this.cols - 1 - width(this.cwd() + this.buf));
+    if (width(tail) > room) tail = room > 1 ? [...tail].slice(0, room - 1).join('') + '…' : '';
+    let s = '\r\x1b[K' + this.cwd() + this.buf;
+    if (tail) s += `\x1b[2m${tail}\x1b[0m\x1b[${width(tail)}D`;
+    this.menuOn = !!tail;
+    this.out.fire(s);
   }
 
   private matches(): (typeof COMMANDS)[number][] {
@@ -278,8 +304,7 @@ export class HiddenTerminal {
       this.buf = common;
       return this.redraw();
     }
-    this.print(this.commandList(m));
-    this.redraw();
+    this.redraw(); // the box under the line already shows the matches
   }
 
   private commandList(list: readonly (typeof COMMANDS)[number][]): string[] {
@@ -303,11 +328,16 @@ export class HiddenTerminal {
   /** Esc: someone is coming. Empty screen, no video window (sound goes on). */
   private panic() {
     this.buf = '';
+    this.menuOn = false;
     this.media().control('hide');
     this.out.fire('\x1b[2J\x1b[3J\x1b[H' + this.cwd());
   }
 
   private enter() {
+    if (this.menuOn) {
+      this.out.fire('\x1b[J'); // erase the suggestion box
+      this.menuOn = false;
+    }
     const text = this.buf;
     this.buf = '';
     this.pastAt = -1;

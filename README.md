@@ -176,8 +176,9 @@ C:projects>_            ← type here and press Enter to send
 
 - It shows the chat that was open (or the newest one), last 20 messages. New messages appear as new lines;
   messages in other chats show with the chat's name: `[Team] vinayak : meeting 4 la`.
-- **Type `/`** to see every command. While you type one, the rest of the best match shows dimmed; **Tab** fills it in
-  (if several fit, Tab lists them).
+- **Type `/`**: the commands show dimmed after the cursor, on the same line (no extra lines). They narrow as you
+  type (`/p` → play pause); **Tab** fills in the best match. They disappear once you have a whole command, on
+  Enter, and when you delete the `/`.
 - **↑ / ↓** bring back what you typed before, **Ctrl+C** clears the line, `/cls` clears the screen.
 - **Esc** = panic key: clears the screen and hides the video card (the sound goes on).
 - No pop-ups and no taskbar flashing while it is open.
