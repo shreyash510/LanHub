@@ -25,6 +25,8 @@ export function installVschat(context: vscode.ExtensionContext, dataDir: string,
       'setlocal',
       'set ELECTRON_RUN_AS_NODE=1',
       `${q(process.execPath)} ${q(cli)} --data ${q(dataDir)} --port ${port} %*`,
+      // An error: keep the message on the screen (when opened with a double-click the window would close).
+      'if errorlevel 1 pause',
       'endlocal',
     ].join('\r\n') + '\r\n';
   const file = path.join(dir, 'vschat.cmd');

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import * as tty from 'tty';
 import { ensureElectron } from './electronRuntime';
 import { FileState } from './fileState';
 import { createMediaCore } from './media/core';
@@ -37,7 +38,22 @@ function args() {
   };
 }
 
-const stdin = process.stdin;
+/**
+ * The keyboard. VS Code's Code.exe is a window program: in a cmd window its output is the screen, but its
+ * normal input is not the keyboard. So open the window's keyboard (CONIN$) directly.
+ */
+function keyboard(): NodeJS.ReadStream & { setRawMode?: (on: boolean) => unknown } {
+  if (process.stdin.isTTY || os.platform() !== 'win32') return process.stdin;
+  try {
+    const fd = fs.openSync('\\\\.\\CONIN$', 'r+');
+    if (tty.isatty(fd)) return new tty.ReadStream(fd);
+  } catch {
+    /* no cmd window */
+  }
+  return process.stdin;
+}
+
+const stdin = keyboard();
 const stdout = process.stdout;
 
 function rawOn() {
