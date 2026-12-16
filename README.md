@@ -214,6 +214,18 @@ C:projects>_            ← type here and press Enter to send
 **Two modes**, shown at the start of the prompt like a Python `(venv)`: `(chat) C:projects>` or `(media) C:projects>`.
 
 - **Chat mode** (when it opens from the Chat panel): messages show, and what you type is sent.
+  It opens in the newest chat and says which one. **`/chat`** lists all chats with numbers, like this:
+
+  ```
+     1. Team                     group, 4 people   2 new
+     2. bhushan                  online              <- here
+     3. vinayak                  offline
+    type the number (or a name) and press Enter. Enter alone stays here.
+  (pick) C:projects>3
+    now in: vinayak
+  ```
+
+  While the prompt says `(pick)`, nothing you type is sent as a message.
 - **Media mode**: type `/youtube` (or `/youtube lofi music`, or `/media`). The chat is cut off: no messages show and nothing you
   type is sent. Plain text searches YouTube; then `/play 2`. Type `/chat` to go back; messages that came in meanwhile
   show then.
@@ -226,8 +238,8 @@ C:projects>_            ← type here and press Enter to send
 
 | Command | What it does |
 |---|---|
-| `/chat` | Back to chat mode (from YouTube mode) |
-| `/chats`, `/open 2`, `/open bhushan` | List chats, switch chat |
+| `/chat` | Pick a chat: all your chats (people and groups) show with numbers; type the number (or a name) and press Enter. Enter alone stays. Also goes back from media mode |
+| `/chat 2`, `/chat bhushan` | Go straight into that chat (`/open 2` works too) |
 | `/notes` | Move the chat to a `notes.txt` editor tab (there, `/cmd` comes back). Music goes on |
 | `/show` | Back to the normal chat |
 | `/youtube lofi music` | YouTube mode, and search; the results show as numbered lines |

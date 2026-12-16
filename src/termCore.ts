@@ -35,8 +35,8 @@ const COMMANDS = [
   ['/skip', '', 'skip the ad (when YouTube offers Skip)'],
   ['/fwd', '[sec]', 'jump forward (10 s)'],
   ['/back', '[sec]', 'jump back (10 s)'],
-  ['/chat', '', 'chat mode'],
-  ['/chats', '', 'list chats'],
+  ['/chat', '[number|name]', 'pick a chat (person or group) and go there'],
+  ['/chats', '', 'list chats, then type a number'],
   ['/open', '<number|name>', 'switch chat'],
   ['/card', '', 'show the video'],
   ['/audio', '', 'sound only again'],
@@ -51,8 +51,9 @@ const COMMANDS = [
 
 /** Every action starts with a /. Plain text is a message (chat mode) or search words (YouTube mode). */
 const HELP = [
-  '  /chat     chat mode: plain text is sent as a message',
-  '            /chats  /open 2  /open bhushan  /show (back to the normal chat)  /cls',
+  '  /chat     pick a chat: a numbered list shows, type the number (or a name) and Enter',
+  '            /chat 2  /chat bhushan (go straight there)  /show (back to the normal chat)  /cls',
+  '            in a chat, plain text is sent as a message',
   '  /youtube  media mode (chat is cut off): plain text searches YouTube',
   '            /play 2  /play <link>  /pause  /resume  /stop  /fwd [sec]  /back [sec]',
   '            /now  /next  /skip (the ad)  /save  /card (show the video)  /audio (sound only)  /media',
@@ -113,6 +114,7 @@ export class TermCore {
   /** The terminal is gone. */
   end() {
     this.mode = 'chat';
+    this.picking = false;
     if (this.key) this.chat.sendTyping(this.key, false);
     this.ready = false;
     this.buf = '';
@@ -141,7 +143,64 @@ export class TermCore {
 
   /** The prompt, with the mode in front like a Python "(venv)": "(chat) C:\projects>" or "(media) C:\projects>". */
   private cwd() {
-    return `(${this.mode === 'yt' ? 'media' : 'chat'}) ` + this.hooks.cwdPath() + '>';
+    return `(${this.picking ? 'pick' : this.mode === 'yt' ? 'media' : 'chat'}) ` + this.hooks.cwdPath() + '>';
+  }
+
+  /** After /chat: the next line picks a chat (a number or a name). Nothing is sent meanwhile. */
+  private picking = false;
+
+  /** A chat by its number in the /chat list, or by (the start of) its name. */
+  private findChat(arg: string) {
+    const list = this.chat.chats();
+    const n = Number(arg);
+    if (Number.isInteger(n) && String(n) === arg.trim()) return list[n - 1];
+    const a = arg.trim().toLowerCase();
+    if (!a) return undefined;
+    return list.find((c) => c.title.toLowerCase() === a) ?? list.find((c) => c.title.toLowerCase().startsWith(a)) ?? list.find((c) => c.title.toLowerCase().includes(a));
+  }
+
+  /** The numbered list of chats: people and groups, newest first. */
+  private chatList(): string[] {
+    const list = this.chat.chats();
+    if (!list.length) return ['  no chats yet. People show up here when they open LAN Chess on the same network.'];
+    return list.map((c, i) => {
+      const what = c.kind === 'group' ? `group, ${c.members?.length ?? 0} people` : c.online ? 'online' : 'offline';
+      return `  ${String(i + 1).padStart(2)}. ${fit(clean(c.title), 24)} ${fit(what, 18)}${c.unread ? `${c.unread} new` : ''}${c.key === this.key ? '  <- here' : ''}`;
+    });
+  }
+
+  /** Show the list and wait for a number. */
+  private askChat() {
+    const list = this.chat.chats();
+    this.picking = list.length > 0;
+    if (this.key) this.chat.sendTyping(this.key, false);
+    this.print([
+      ...this.chatList(),
+      ...(list.length ? ['  type the number (or a name) and press Enter. Enter alone stays here.'] : []),
+    ]);
+  }
+
+  /** Go into a chat: back to chat mode, its last lines, marked as read. */
+  private goTo(c: { key: string; title: string }) {
+    this.picking = false;
+    if (this.key && this.key !== c.key) this.chat.sendTyping(this.key, false);
+    this.key = c.key;
+    this.mode = 'chat';
+    this.chat.markRead(c.key);
+    for (const m of this.chat.messages(c.key)) this.printed.add(m.mid);
+    const last = this.chat.messages(c.key).slice(-10).flatMap((m) => this.lineOf(m));
+    this.print([`  now in: ${clean(c.title)}${last.length ? '' : '  (no messages yet: type one and press Enter)'}`, ...last]);
+  }
+
+  /** The line typed while picking a chat. */
+  private pick(t: string) {
+    if (!t) {
+      this.picking = false;
+      return this.print([this.key ? `  staying in: ${clean(this.chat.summary(this.key)?.title ?? '')}` : '  no chat picked. /chat shows the list']);
+    }
+    const c = this.findChat(t);
+    if (c) return this.goTo(c);
+    this.print([`  no chat "${clean(t)}". Type a number from the list, or Enter to stay.`]);
   }
 
   /** Switch to media mode (chat cut off). */
@@ -170,8 +229,11 @@ export class TermCore {
       this.mode === 'yt'
         ? ['  media: type words to search YouTube, then /play 2. /pause /stop /now. /chat goes back to chat.']
         : this.key
-          ? this.chat.messages(this.key).slice(-20).flatMap((m) => this.lineOf(m))
-          : [];
+          ? [
+              ...this.chat.messages(this.key).slice(-20).flatMap((m) => this.lineOf(m)),
+              `  chat: ${clean(this.chat.summary(this.key)?.title ?? '')}   (/chat to pick another chat, /help for all)`,
+            ]
+          : ['  no chats yet. People show up when they open LAN Chess on the same network. /chat lists them.'];
     this.out.fire(lines.map((l) => l + '\r\n').join('') + this.cwd());
   }
 
@@ -238,7 +300,7 @@ export class TermCore {
         // Typing a command: redraw (dimmed hint + suggestion box). Otherwise just show the letter.
         if (this.buf.startsWith('/') || this.menuOn) this.redraw();
         else this.out.fire(ch);
-        if (this.key && this.mode === 'chat' && !this.buf.startsWith('/') && Date.now() - this.typingSent > 3000) {
+        if (this.key && this.mode === 'chat' && !this.picking && !this.buf.startsWith('/') && Date.now() - this.typingSent > 3000) {
           this.typingSent = Date.now();
           this.chat.sendTyping(this.key, true);
         }
@@ -346,6 +408,10 @@ export class TermCore {
     this.buf = '';
     this.pastAt = -1;
     if (!text.trim()) {
+      if (this.picking) {
+        this.out.fire('\r\n');
+        return this.pick('');
+      }
       this.out.fire('\r\n' + this.cwd());
       return;
     }
@@ -357,9 +423,15 @@ export class TermCore {
       return;
     }
     if (t.startsWith('/')) {
+      this.picking = false;
       this.out.fire('\r\n');
       void this.command(t).catch((e) => this.print([`  ${(e as Error).message}`]));
       return;
+    }
+    if (this.picking) {
+      // Picking a chat: this line is a number or a name, never a message.
+      this.out.fire('\r\n');
+      return this.pick(t);
     }
     if (this.mode === 'yt') {
       // YouTube mode: plain text searches. Every action needs a /. Nothing goes to the chat.
@@ -387,24 +459,13 @@ export class TermCore {
       case 'help':
       case '?':
         return this.print([...(this.hooks.show ? HELP : HELP.map((l) => l.replace('  /show (back to the normal chat)', '  /exit (close)'))), '', ...this.commandList(this.commands())]);
-      case 'chats': {
-        const list = this.chat.chats();
-        return this.print(
-          list.length
-            ? list.map((c, i) => `  ${i + 1}. ${clean(c.title)}${c.unread ? `  (${c.unread} new)` : ''}${c.key === this.key ? '  <- here' : ''}`)
-            : ['  no chats yet']
-        );
-      }
+      case 'chats':
+        return this.askChat();
       case 'open': {
-        const list = this.chat.chats();
-        const n = Number(arg);
-        const c = Number.isInteger(n) && n >= 1 ? list[n - 1] : list.find((x) => x.title.toLowerCase().startsWith(arg.toLowerCase()));
-        if (!c || !arg) return this.print(['  not found. Type /chats']);
-        this.key = c.key;
-        this.mode = 'chat';
-        this.chat.markRead(c.key);
-        for (const m of this.chat.messages(c.key)) this.printed.add(m.mid);
-        return this.print([`  now in: ${clean(c.title)}`, ...this.chat.messages(c.key).slice(-10).flatMap((m) => this.lineOf(m))]);
+        if (!arg) return this.askChat();
+        const c = this.findChat(arg);
+        if (!c) return this.print([`  no chat "${clean(arg)}". Type /chat for the list`]);
+        return this.goTo(c);
       }
       case 'show':
         if (!this.hooks.show) return this.print(['  only in VS Code. /exit closes LAN Chess here']);
@@ -419,12 +480,18 @@ export class TermCore {
         if (!this.hooks.exit) return this.print(['  /show goes back to the normal chat']);
         return this.hooks.exit();
       case 'chat': {
-        if (this.mode === 'chat') return this.print([`  chat: ${clean(this.chat.summary(this.key ?? '')?.title ?? '')}`]);
-        this.mode = 'chat';
-        this.print([`  chat: ${clean(this.chat.summary(this.key ?? '')?.title ?? '')}`]);
-        if (this.key) this.chat.markRead(this.key);
-        this.refresh(); // what came in while in YouTube mode
-        return;
+        if (arg) {
+          const c = this.findChat(arg);
+          if (!c) return this.print([`  no chat "${clean(arg)}". Type /chat for the list`]);
+          return this.goTo(c);
+        }
+        if (this.mode !== 'chat') {
+          // Back from media mode: first what came in meanwhile.
+          this.mode = 'chat';
+          if (this.key) this.chat.markRead(this.key);
+          this.refresh();
+        }
+        return this.askChat();
       }
       case 'youtube':
       case 'yt': {

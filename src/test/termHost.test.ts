@@ -141,6 +141,49 @@ test('vschat connects to the running LAN Chess, chats and uses the / commands', 
   await until(() => host.count === 0, 'uncounted');
 });
 
+test('/chat shows a numbered list; a number or a name goes into that chat', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  const v = await makeNode('Vinay');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await a.n.addByAddress('127.0.0.1', v.n.port);
+  await makeHost(a.n, a.dir);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+
+  cli.type('/chat\r');
+  await until(() => cli.screen.text.includes('type the number'), 'list');
+  assert.match(cli.screen.text, / 1\. \w+/);
+  assert.match(cli.screen.text, / 2\. \w+/);
+  assert.match(cli.screen.text, /\(pick\) C:\\work>/);
+
+  // A line that is not a chat is not sent as a message.
+  cli.type('nobody\r');
+  await until(() => cli.screen.text.includes('no chat "nobody"'), 'not found');
+
+  const list = a.n.chats();
+  const second = list[1];
+  cli.type('2\r');
+  await until(() => cli.screen.text.includes(`now in: ${second.title}`), 'went to 2');
+  cli.type('hello number two\r');
+  const other = second.title === 'Vinay' ? v : b;
+  await until(() => other.got.some((m) => m.text === 'hello number two'), 'sent to the picked chat');
+
+  cli.type('/chat bhu\r');
+  await until(() => cli.screen.text.includes('now in: Bhushan'), 'by name');
+  cli.type('hi bhushan\r');
+  await until(() => b.got.some((m) => m.text === 'hi bhushan'), 'sent to Bhushan');
+
+  // Enter alone stays.
+  cli.type('/chat\r');
+  await until(() => cli.screen.text.split('type the number').length > 2, 'list again');
+  cli.type('\r');
+  await until(() => cli.screen.text.includes('staying in: Bhushan'), 'stayed');
+  assert.ok(!b.got.some((m) => m.text === 'nobody'));
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed, 'closed');
+});
+
 test('a wrong key is refused, and a locked LAN Chess asks for the PIN', async () => {
   const a = await makeNode('Asha');
   const host = await makeHost(a.n, a.dir, { pin: '1234' });
