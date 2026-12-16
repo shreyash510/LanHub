@@ -10,6 +10,7 @@ import { ChatWindow, themeCss } from './chatWindow';
 import { ZoneTree } from './zoneTree';
 import { Sharing, SharingTree } from './share';
 import { setupMedia } from './media';
+import { HiddenChat } from './hidden';
 import { isValidPin, PinLock } from './pinLock';
 import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
@@ -208,6 +209,17 @@ export async function activate(context: vscode.ExtensionContext) {
   status.command = 'lanChess.open';
   context.subscriptions.push(people, status);
 
+  // ── Hide: the chat as a plain-text editor tab (no sidebar, no pop-ups) ──
+  const hidden = new HiddenChat(chat, context.extensionUri, {
+    title: () => config().get<string>('hide.title', 'notes.txt').trim() || 'notes.txt',
+    show: (key) => {
+      hidden.close();
+      if (key) openChat(key);
+      else view.reveal();
+    },
+  });
+  context.subscriptions.push({ dispose: () => hidden.close() });
+
   // Windows taskbar: flash + red count on the VS Code icon.
   const taskbar = new Taskbar(
     context.asAbsolutePath(path.join('media', 'taskbar.ps1')),
@@ -271,6 +283,7 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('lanChess.hide.title')) hidden.setTitle(config().get<string>('hide.title', 'notes.txt').trim() || 'notes.txt');
       if (e.affectsConfiguration('lanChess.window')) {
         const ws = winSettings();
         chatWindow.settings(ws.transparency, ws.onTop);
@@ -314,6 +327,8 @@ export async function activate(context: vscode.ExtensionContext) {
     clearTimeout(updateTimer);
     updateTimer = setTimeout(() => {
       if (looking() && openKey) chat.markRead(openKey);
+      if (hidden.looking && hidden.chatKey) chat.markRead(hidden.chatKey);
+      hidden.refresh();
       checkZone();
       view.update();
       const list = chat.contacts();
@@ -346,6 +361,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const mode = config().get<string>('notifications', 'whenHidden');
     if (mode === 'off') return;
     if (mode === 'whenHidden' && looking() && openKey === key) return;
+    if (hidden.isOpen) return; // hidden: no pop-ups at all (the tab shows new lines)
     if (!unlocked()) {
       // Locked: never show who wrote or what.
       const pick = await vscode.window.showInformationMessage('💬 New message in LAN Chess', 'Open');
@@ -629,6 +645,7 @@ export async function activate(context: vscode.ExtensionContext) {
     media.lockChanged(!unlocked());
     if (!unlocked()) {
       // Locked: close the open chat, so nothing shows behind the lock.
+      hidden.close();
       openKey = undefined;
       zoneOpen = false;
     }
@@ -889,7 +906,7 @@ export async function activate(context: vscode.ExtensionContext) {
     update();
     if (!mine && !m.system) {
       void notify(key, m);
-      if (taskbarOn() && !vscode.window.state.focused && !chatWindow.focused) taskbar.flash();
+      if (taskbarOn() && !hidden.isOpen && !vscode.window.state.focused && !chatWindow.focused) taskbar.flash();
     }
   });
 
@@ -911,6 +928,20 @@ export async function activate(context: vscode.ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand('lanChess.popOut', () => popOut()),
+    vscode.commands.registerCommand('lanChess.hide', async () => {
+      if (!unlocked()) return view.reveal();
+      if (hidden.isOpen && !openKey) return hidden.open(hidden.chatKey!);
+      const key = openKey ?? hidden.chatKey ?? chat.chats()[0]?.key;
+      if (!key) return void vscode.window.showInformationMessage('No chats yet.');
+      chatWindow.close();
+      openKey = undefined;
+      zoneOpen = false;
+      hidden.open(key);
+      chat.markRead(key);
+      // Put the Explorer back in the sidebar, so the chat list is out of sight.
+      await vscode.commands.executeCommand('workbench.view.explorer');
+      update();
+    }),
     vscode.commands.registerCommand('lanChess.shareStart', () => shareStart()),
     vscode.commands.registerCommand('lanChess.shareStop', () => sharing.stop()),
     vscode.commands.registerCommand('lanChess.shareShow', () => sharing.showSender()),

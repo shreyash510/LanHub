@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LAN Chess",
   "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -173,6 +173,12 @@
         "title": "Media: Appearance (Transparency & Darkness)",
         "category": "LAN Chess",
         "icon": "$(settings-gear)"
+      },
+      {
+        "command": "lanChess.hide",
+        "title": "Hide Chat (show it as a plain text tab)",
+        "category": "LAN Chess",
+        "icon": "$(eye-closed)"
       }
     ],
     "keybindings": [
@@ -180,6 +186,11 @@
         "command": "lanChess.zone",
         "key": "ctrl+alt+z",
         "mac": "cmd+alt+z"
+      },
+      {
+        "command": "lanChess.hide",
+        "key": "ctrl+alt+h",
+        "mac": "cmd+alt+h"
       }
     ],
     "menus": {
@@ -238,6 +249,11 @@
           "command": "lanChess.mediaAppearance",
           "when": "view == lanChess.media",
           "group": "navigation@1"
+        },
+        {
+          "command": "lanChess.hide",
+          "when": "view == lanChess.chat",
+          "group": "navigation@3"
         }
       ]
     },
@@ -331,6 +347,11 @@
           ],
           "default": "window",
           "description": "Media: where videos clicked in the YouTube window play."
+        },
+        "lanChess.hide.title": {
+          "type": "string",
+          "default": "notes.txt",
+          "description": "Hide: the name of the tab that shows the chat as plain text, e.g. notes.txt or utils.ts."
         }
       }
     }

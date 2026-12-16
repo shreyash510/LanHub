@@ -150,6 +150,27 @@ The **Media** section (the same features as the vscode-media extension, now insi
   **Forgot PIN?** also forgets Recent and Saved.
 - Uses the same Electron as the separate window. Only on your computer: nothing is shared with others.
 
+## Hide (the chat as a plain text tab)
+
+Don't want the chat list showing in the sidebar? Click **👁 Hide** at the top of the Chat panel (or press
+**Ctrl+Alt+H**). The sidebar switches back to the Explorer, and the chat opens as an editor tab that looks like a
+plain code file (`notes.txt`), in your editor's own font and colors:
+
+```
+1  bhushan : hi kud ahe sgle
+2  vinayak : ith ahe
+3  you : challo
+4  you : |        ← type here and press Enter to send
+```
+
+- It shows the chat that was open (or the newest one). New messages appear as new lines.
+- Someone typing shows as `// bhushan typing…`; new messages in other chats as `// +2 new in other chats`.
+- No pop-ups and no taskbar flashing while the tab is open.
+- Type on the `you :` line: `/chats` (list chats), `/open 2` or `/open bhushan` (switch chat),
+  `/show` (back to the normal chat), `/help`. **Shift+Enter** makes a new line.
+- Change the tab's name in the setting `lanChess.hide.title` (for example `utils.ts`).
+- Locking LAN Chess closes the tab.
+
 ## Separate window (move it anywhere, see-through)
 
 Click **⧉** at the top of the chat panel (or **⚙ → Separate window**). The chat opens in its own window that you can
@@ -268,6 +289,7 @@ After that, new versions come through **Updates from a colleague**.
   after the sharer clicks Allow.
 - `src/media/` + `media/player/`: the Media section (from vscode-media): the sidebar page, Recent/Saved, a small
   local web server for the YouTube player page, and the Electron windows (card, YouTube, browser).
+- `src/hidden.ts`: Hide, the chat as a plain text editor tab.
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.
