@@ -9,6 +9,7 @@ import { createMediaCore } from './media/core';
 import { ChatNode, cleanName, DEFAULT_PORT } from './node';
 import { PIN_KEY, PinLock, SecretStore } from './pinLock';
 import { Streaming } from './stream';
+import { compareVersions, loadSharedUpdate } from './update';
 import { TermCore } from './termCore';
 import { CLI_FILE, CliInfo, PIN_FILE, PinAsk, readLines, send, TermHost, ToCli } from './termHost';
 
@@ -161,6 +162,10 @@ async function standalone(dataDir: string, port: number) {
       1
     );
   }
+
+  // Colleagues get updates from this computer also while only vschat runs (the same signed copy VS Code shares).
+  const shared = loadSharedUpdate(dataDir);
+  if (shared && compareVersions(shared.version, version) >= 0) chat.setShare(shared);
 
   const cliState = new FileState(path.join(dataDir, 'cli-state.json'));
   const lock = new PinLock(pinSecrets(dataDir), cliState);
