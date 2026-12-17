@@ -326,6 +326,13 @@ export async function activate(context: vscode.ExtensionContext) {
     },
     notify: async (on: boolean) => config().update('notifications', on ? 'whenHidden' : 'off', vscode.ConfigurationTarget.Global),
     notifyOn: () => config().get<string>('notifications', 'whenHidden') !== 'off',
+    autoLock: {
+      get: () => config().get<number>('autoLockMinutes', 5),
+      set: async (minutes: number) => {
+        lastActive = Date.now();
+        await config().update('autoLockMinutes', minutes, vscode.ConfigurationTarget.Global);
+      },
+    },
     getFile: async (file: FileRef, open: boolean) => {
       const dir = path.join(dataDir, 'received');
       await fs.promises.mkdir(dir, { recursive: true });
@@ -364,6 +371,9 @@ export async function activate(context: vscode.ExtensionContext) {
       return r;
     },
     changed: () => update(),
+    onActivity: () => {
+      lastActive = Date.now();
+    },
   });
   context.subscriptions.push({ dispose: () => termHost.stop() });
   const hiddenOpen = () => hidden.isOpen || hiddenTerm.isOpen || termHost.count > 0;

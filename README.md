@@ -62,7 +62,7 @@ If VS Code is on your computer, the setup also adds LanHub to VS Code (then use 
 | 🎧 **Streaming** | Open a sound room: everyone on the network can listen to what your computer plays. |
 | 🖥 **Sharing** | Show your screen to the people you pick, **with your computer's sound** (they can mute it with 🔊). They can ask for control; you allow or say no. |
 | 🙈 **Hide** | The chat looks like a plain cmd window (`Ctrl+Alt+H` in VS Code, or just use `lanhub`). |
-| 🔒 **PIN** | Lock LanHub with a 4-digit PIN. |
+| 🔒 **PIN** | Lock LanHub with a 4-digit PIN. It also locks by itself after 5 minutes you do not use it (typing in a `lanhub` window counts as using it). Change the time or turn it off in `/settings`. |
 
 ---
 
@@ -84,7 +84,7 @@ In a chat, other text is a message. A mistyped command is **never** sent to anyo
 | `/bot` | **Nobody to play with?** Play against the bot: `/bot` picks a game, or in a waiting room the bot takes the free seats. |
 | `/rooms` · `/leave` | All game rooms on the network, numbered (join, watch, or open yours) · leave the game room you are in. |
 | `/share` · `/watch` | **Screen sharing**: share yours (pick people by number), or watch someone's. |
-| `/settings` | Your name, PIN (typed twice, hidden), notifications. |
+| `/settings` | Your name, PIN (typed twice, hidden), auto-lock time, notifications. |
 | `/cls` · `/help` · `/exit` | Clear the screen, what you can type, close. |
 
 **In a game** the board updates by itself. Chess: type a move like `e2e4`. Tic-tac-toe: `1`–`9`.

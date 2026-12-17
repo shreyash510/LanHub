@@ -180,12 +180,15 @@ export interface TermHostHooks {
   getFile?: (file: FileRef, open: boolean) => Promise<string>;
   sharing?: { start(ids: string[]): Promise<void>; stop(): void; allow(): void; watch(name: string): Promise<void>; list(): { id: string; name: string; title: string }[] };
   update?: () => Promise<string>;
+  autoLock?: { get(): number; set(minutes: number): Promise<void> };
   /** A lanhub window that runs LanHub: VS Code asks to take over (stop, save, then join VS Code). */
   handover?: () => unknown;
   isLocked: () => boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
   /** A lanhub window came or went. */
   changed: () => void;
+  /** The person typed in a lanhub window (so LanHub does not auto-lock while they use it). */
+  onActivity?: () => void;
 }
 
 interface Client {
@@ -300,6 +303,7 @@ export class TermHost {
             getFile: this.hooks.getFile,
             sharing: this.hooks.sharing,
             update: this.hooks.update,
+            autoLock: this.hooks.autoLock,
           });
           if (typeof msg.cols === 'number') client.core.setColumns(msg.cols);
           client.core.begin(undefined);
@@ -315,7 +319,10 @@ export class TermHost {
       }
       if (msg?.t === 'in' && typeof msg.d === 'string') {
         if (client.pin) client.pin.input(msg.d);
-        else client.core?.input(msg.d);
+        else {
+          client.core?.input(msg.d);
+          this.hooks.onActivity?.(); // typing in a lanhub window counts as using LanHub (auto-lock)
+        }
       } else if (msg?.t === 'cols' && typeof msg.n === 'number') client.core?.setColumns(msg.n);
     });
     const gone = () => {

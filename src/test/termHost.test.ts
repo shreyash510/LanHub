@@ -532,6 +532,35 @@ test('/stream, /listen, /leave and /volume control the sound rooms', async () =>
   await until(() => cli.screen.closed, 'closed');
 });
 
+test('auto-lock: typing in a lanhub window counts as using LanHub; /settings changes the time', async () => {
+  const a = await makeNode('Asha');
+  let active = 0;
+  let minutes = 5;
+  const host = new TermHost(a.n, a.dir, {
+    media: () => media,
+    isLocked: () => false,
+    unlock: async () => ({ ok: true }),
+    changed: () => undefined,
+    onActivity: () => active++,
+    autoLock: { get: () => minutes, set: async (m) => void (minutes = m) },
+  });
+  await host.start();
+  hosts.push(host);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+  cli.type('/settings\r');
+  await until(() => cli.screen.text.includes('Auto-lock: after 5 minutes'), 'auto-lock shown');
+  assert.ok(active > 0, 'typing counted as activity');
+  const n = /(\d+)\. Auto-lock/.exec(cli.screen.text)?.[1];
+  cli.type(`${n}\r`);
+  await until(() => cli.screen.text.includes('Never (only when'), 'choices shown');
+  cli.type('1\r');
+  await until(() => cli.screen.text.includes('auto-lock: off'), 'turned off');
+  assert.equal(minutes, 0);
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed, 'closed');
+});
+
 test('Streaming without VS Code: a room opened on one computer shows on the other', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bhushan');

@@ -44,6 +44,8 @@ const ZERO_WIDTH = chars([[0x200d, 0x200d], [0xfe00, 0xfe0f], [0x0300, 0x036f]],
 const WIDE = chars([[0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xff00, 0xff60]], 'u');
 /** Text from the network may never move the cursor, clear the screen or change colors. */
 const clean = (s: string) => s.replace(/\t/g, ' ').replace(CONTROL, '');
+/** "after 5 minutes" or "off". */
+const lockText = (min: number) => (min > 0 ? `after ${min} minutes` : 'off');
 /** How many screen columns text takes: emoji and East Asian letters take two, joiners none. */
 const charWidth = (c: string) =>
   ZERO_WIDTH.test(c) ? 0 : /\p{Extended_Pictographic}/u.test(c) || WIDE.test(c) ? 2 : 1;
@@ -110,7 +112,7 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/leave', '', 'leave the game room (outside a game: stop listening)', 'games'],
   ['/share', '', 'share your screen, or see who shares', 'share'],
   ['/watch', '[number|name]', 'watch a shared screen', 'share'],
-  ['/settings', '', 'your name, PIN, notifications', 'you'],
+  ['/settings', '', 'your name, PIN, auto-lock, notifications', 'you'],
   ['/update', '', 'install a newer LanHub from a colleague', 'you'],
   ['/notes', '', 'move the chat to a notes.txt tab', 'you'],
   ['/show', '', 'back to the normal chat panel', 'you'],
@@ -149,6 +151,8 @@ export interface TermHooks {
   getFile?: (file: FileRef, open: boolean) => Promise<string>;
   sharing?: { start(ids: string[]): Promise<void>; stop(): void; allow(): void; watch(name: string): Promise<void>; list(): { id: string; name: string; title: string }[] };
   update?: () => Promise<string>;
+  /** With a PIN: lock after this many minutes of not using LanHub (0 = never by itself). */
+  autoLock?: { get(): number; set(minutes: number): Promise<void> };
 }
 
 /**
@@ -1040,10 +1044,31 @@ export class TermCore {
                 { label: 'Remove the PIN', run: async () => this.print([`  ${await pinOn('off')}`]) },
               ]
             : []),
+          ...(this.hooks.autoLock
+            ? [{ label: `Auto-lock: ${lockText(this.hooks.autoLock.get())} (change)`, run: () => this.autoLockMenu() }]
+            : []),
         ],
         placeholder: 'type a number',
       }
     );
+  }
+
+  /** How long LanHub waits before it locks by itself (with a PIN set). */
+  private autoLockMenu() {
+    const auto = this.hooks.autoLock;
+    if (!auto) return;
+    const now = auto.get();
+    const choice = (min: number) => ({
+      label: `${min === 0 ? 'Never (only when VS Code starts or you lock it)' : `After ${min} minutes not using LanHub`}${min === now ? '  ← now' : ''}`,
+      run: async () => {
+        await auto.set(min);
+        this.print([`  auto-lock: ${lockText(min)}`]);
+      },
+    });
+    this.showMenu([`  With a PIN set, LanHub locks by itself when you do not use it. Now: ${lockText(now)}`], {
+      items: [0, 5, 15, 30, 60].map(choice),
+      placeholder: 'type a number',
+    });
   }
 
   private askName() {

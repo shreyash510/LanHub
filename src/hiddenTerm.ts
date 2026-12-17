@@ -30,7 +30,7 @@ export class HiddenTerminal {
       stream: () => StreamControl | undefined;
     },
     /** PIN, notifications, files and screen sharing: the same as in the lanhub command. */
-    features: Pick<TermHooks, 'pin' | 'notify' | 'notifyOn' | 'getFile' | 'sharing'> = {}
+    features: Pick<TermHooks, 'pin' | 'notify' | 'notifyOn' | 'getFile' | 'sharing' | 'autoLock'> = {}
   ) {
     this.core = new TermCore(chat, media, {
       write: (s) => this.out.fire(s),
