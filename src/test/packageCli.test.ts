@@ -51,7 +51,7 @@ test('standalone payload builds as ASCII CRLF with a checked, round-trippable ap
   assert.equal(contents.get('package.json')?.toString('utf8'), fs.readFileSync('package.json', 'utf8'));
   // The VS Code extension of the same version goes in too (when it was built), for VS Code users.
   const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-  const vsix = `dist/vscode-chess-${version}.vsix`;
+  const vsix = `build/vscode-chess-${version}.vsix`;
   if (fs.existsSync(vsix)) assert.deepEqual(contents.get('extension.vsix'), fs.readFileSync(vsix));
   const template = fs.readFileSync('scripts/setup-template.ps1', 'ascii');
   assert.match(template, /--install-extension/, 'the setup installs the extension in VS Code');

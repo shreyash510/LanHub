@@ -391,7 +391,7 @@ the network can push a fake update. You can also check by hand: **⚙ → Check 
 
 ## Install
 
-**First time on a computer:** copy `dist/vscode-chess-<version>.vsix` to it. In VS Code: Extensions → **…** →
+**First time on a computer:** send `dist/LanChess-Setup-<version>.cmd` (see below). Or, only the extension: copy `build/vscode-chess-<version>.vsix` to it. In VS Code: Extensions → **…** →
 **Install from VSIX**, then **Reload Window**. Or from a terminal:
 
 ```
@@ -406,7 +406,7 @@ After that, new versions come through **Updates from a colleague**.
 "Do you want to run this file?" → **Run**). It shows each step with progress and waits at the end so you can read it.
 To remove: run it from a cmd window with `-Uninstall` (add `-RemoveData` to also delete chats).
 
-The same setup as a PowerShell file is `dist/lanchess-setup-<version>.ps1`. In PowerShell, run:
+The same setup as a PowerShell file is `build/lanchess-setup-<version>.ps1` (made by the build, not needed to send). In PowerShell, run:
 
 ```
 powershell -ExecutionPolicy Bypass -File .\lanchess-setup-<version>.ps1
@@ -434,10 +434,9 @@ Add `-RemoveData` only if you also want to remove chats and settings.
 ## For the developer
 
 - `npm test`: builds and runs the tests in `src/test/`.
-- `npm run package`: builds `dist/vscode-chess-<version>.vsix`, **signs** it, and shares it from this computer as
-  an update. Change `version` in `package.json` first.
-- `npm run package:cli`: builds the single PowerShell setup in `dist/` and signs it for standalone colleague updates
-  when the signing key is available.
+- `npm run package`: the whole build. Change `version` in `package.json` first. `dist/` then holds only the one file to send,
+  `LanChess-Setup-<version>.cmd`. The in-between files go to `build/` (the `.vsix` and the `.ps1`); both are **signed** and shared
+  from this computer as updates for colleagues (needs the signing key).
 - The signing key is `%USERPROFILE%\.lanchess\update-signing-key.pem`. **Keep it safe and never put it in the
   repo.** If it is lost, make a new key pair (and update `src/updateKey.ts`); everyone then installs one build by hand.
 

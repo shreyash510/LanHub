@@ -4,7 +4,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const pkg = require('../package.json');
-const file = path.join(__dirname, '..', 'dist', `lanchess-setup-${pkg.version}.ps1`);
+const file = path.join(__dirname, '..', 'build', `lanchess-setup-${pkg.version}.ps1`);
 const keyFile = path.join(os.homedir(), '.lanchess', 'update-signing-key.pem');
 if (!fs.existsSync(file)) throw new Error(`Run package:cli first: ${file}`);
 if (!fs.existsSync(keyFile)) {

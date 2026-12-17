@@ -9,7 +9,7 @@ const os = require('os');
 const crypto = require('crypto');
 
 const pkg = require('../package.json');
-const vsix = path.join(__dirname, '..', 'dist', `vscode-chess-${pkg.version}.vsix`);
+const vsix = path.join(__dirname, '..', 'build', `vscode-chess-${pkg.version}.vsix`);
 const keyFile = path.join(os.homedir(), '.lanchess', 'update-signing-key.pem');
 
 if (!fs.existsSync(keyFile)) {

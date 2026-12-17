@@ -6,6 +6,7 @@ out/test/**
 node_modules/**
 .vscode/**
 dist/**
+build/**
 tsconfig.json
 .gitignore
 package-lock.json
