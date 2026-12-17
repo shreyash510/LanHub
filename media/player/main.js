@@ -1,4 +1,4 @@
-// LAN Chess · Media: main.js
+// LanHub · Media: main.js
 // Brought over from vscode-media (built from its TypeScript source). Runs inside Electron.
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
@@ -68,7 +68,7 @@ let currentVideoId;
 let currentStart;
 /** True while the card shows the youtube.com watch page (embedding-blocked fallback). */
 let watchMode = false;
-/** LAN Chess: sound only (the card window stays hidden), e.g. when played from the cmd terminal. */
+/** LanHub: sound only (the card window stays hidden), e.g. when played from the cmd terminal. */
 let cardHidden = false;
 let watchDimKey;
 function applySettings() {
@@ -110,7 +110,7 @@ function createWindow() {
         // HTML fullscreen (used by the watch-page fallback) then fills the card, not the screen.
         fullscreenable: false,
         backgroundColor: '#000000',
-        title: 'Media — LAN Chess',
+        title: 'Media — LanHub',
         show: false,
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
@@ -198,7 +198,7 @@ function play(url, hidden = false) {
         win.show();
     }
 }
-// ── LAN Chess: control the card from the extension (cmd terminal) ──
+// ── LanHub: control the card from the extension (cmd terminal) ──
 /** Runs a small script in the card page: the YouTube player (embed) or the <video> (watch-page fallback). */
 function inCard(code) {
     if (!win) return Promise.resolve(undefined);
@@ -219,7 +219,7 @@ async function control(c, n) {
     const secs = Math.max(-3600, Math.min(3600, Number(n) || 0));
     await inCard(`cmd(${JSON.stringify(c)}, ${secs}); return true;`);
 }
-/** LAN Chess auto-lock: hide every video window (the sound goes on), and bring back the same ones on unlock. */
+/** LanHub auto-lock: hide every video window (the sound goes on), and bring back the same ones on unlock. */
 const hiddenForLock = new Set();
 function privacy(hide) {
     for (const w of [win, home.win, browser.win]) {
@@ -238,7 +238,7 @@ async function status() {
     if (!win) return { open: false };
     return { open: true, hidden: !win.isVisible(), id: currentVideoId, ...(s || {}), ad };
 }
-// ── LAN Chess: ads. Only YouTube's own "Skip Ad" button is pressed (the same as clicking it). ──
+// ── LanHub: ads. Only YouTube's own "Skip Ad" button is pressed (the same as clicking it). ──
 /** Runs inside each YouTube frame: presses "Skip" if it shows; says whether an ad is playing. */
 const SKIP_JS = "(() => {" +
     " const sel = ['.ytp-skip-ad-button', '.ytp-ad-skip-button-modern', '.ytp-ad-skip-button', '.ytp-ad-skip-button-container button', '.videoAdUiSkipButton', 'button[id^=\"skip-button\"]'];" +

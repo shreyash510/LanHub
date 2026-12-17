@@ -57,6 +57,8 @@ function build({ requireVsix = false } = {}) {
   const build = path.join(root, 'build');
   const dist = path.join(root, 'dist');
   fs.mkdirSync(build, { recursive: true });
+  // Only this version's files stay in build/.
+  for (const f of fs.readdirSync(build)) if (!f.includes(`-${pkg.version}.`)) fs.rmSync(path.join(build, f), { recursive: true, force: true });
   fs.mkdirSync(dist, { recursive: true });
   const files = [];
   walk(path.join(root, 'out'), 'out', files);
@@ -70,7 +72,7 @@ function build({ requireVsix = false } = {}) {
   const hash = crypto.createHash('sha256').update(payload).digest('hex');
   const template = fs.readFileSync(path.join(__dirname, 'setup-template.ps1'), 'ascii');
   const script = template.replace('@@VERSION@@', pkg.version).replace('@@SHA256@@', hash).replace('@@PAYLOAD@@', payload.toString('base64'));
-  const output = path.join(build, `lanchess-setup-${pkg.version}.ps1`);
+  const output = path.join(build, `lanhub-setup-${pkg.version}.ps1`);
   fs.writeFileSync(output, Buffer.from(script.replace(/\r?\n/g, '\r\n'), 'ascii'));
   console.log(`Built ${path.relative(root, output)} (${Math.ceil(fs.statSync(output).size / 1024)} KB, ${files.length} files)`);
 
@@ -79,7 +81,7 @@ function build({ requireVsix = false } = {}) {
   const marker = '##LANCHESS_PS_START##';
   const header = [
     '@echo off',
-    `title LAN Chess setup ${pkg.version}`,
+    `title LanHub setup ${pkg.version}`,
     'setlocal',
     'set "LANCHESS_SETUP=%~f0"',
     // The marker is split in two here, so this line itself is not found as the start.
@@ -93,7 +95,7 @@ function build({ requireVsix = false } = {}) {
   ].join('\r\n');
   // Older builds are taken away, so dist/ holds just this one file.
   for (const f of fs.readdirSync(dist)) fs.rmSync(path.join(dist, f), { recursive: true, force: true });
-  const oneClick = path.join(dist, `LanChess-Setup-${pkg.version}.cmd`);
+  const oneClick = path.join(dist, `LanHub-Setup-${pkg.version}.cmd`);
   fs.writeFileSync(oneClick, Buffer.from(header + script.replace(/\r?\n/g, '\r\n'), 'ascii'));
   console.log(`Built ${path.relative(root, oneClick)} (one file: double-click to install)`);
   return output;

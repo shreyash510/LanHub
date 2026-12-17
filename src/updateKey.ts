@@ -1,5 +1,5 @@
 /**
- * Public key that checks LAN Chess updates shared between colleagues.
+ * Public key that checks LanHub updates shared between colleagues.
  * Only builds signed with the matching private key (kept on the developer's
  * computer, never in this repo) can be installed through "update from a colleague".
  */

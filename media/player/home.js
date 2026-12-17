@@ -1,4 +1,4 @@
-// LAN Chess · Media: home.js
+// LanHub · Media: home.js
 // Brought over from vscode-media (built from its TypeScript source). Runs inside Electron.
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
@@ -222,7 +222,7 @@ class HomeWindow {
             minHeight: MIN_HEIGHT,
             // YouTube's fullscreen button then fills this window only, not the whole screen.
             fullscreenable: false,
-            title: 'YouTube — LAN Chess',
+            title: 'YouTube — LanHub',
             backgroundColor: '#0f0f0f',
             autoHideMenuBar: true,
             show: false,

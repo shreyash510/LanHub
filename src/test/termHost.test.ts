@@ -85,7 +85,7 @@ async function makeHost(n: ChatNode, dir: string, locked?: { pin: string }, shar
   return host;
 }
 
-/** A vschat window, as cli.ts connects. */
+/** A lanhub window, as cli.ts connects. */
 function connect(info: CliInfo, key = info.key) {
   const socket = net.connect(info.pipe);
   const screen = { text: '', bye: undefined as string | undefined, closed: false };
@@ -102,7 +102,7 @@ function connect(info: CliInfo, key = info.key) {
 
 const info = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, CLI_FILE), 'utf8')) as CliInfo;
 
-test('vschat connects to the running LAN Chess, chats and uses the / commands', async () => {
+test('lanhub connects to the running LanHub, chats and uses the / commands', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bhushan');
   await a.n.addByAddress('127.0.0.1', b.n.port);
@@ -386,7 +386,7 @@ test('Streaming without VS Code: a room opened on one computer shows on the othe
   s.dispose();
 });
 
-test('a wrong key is refused, and a locked LAN Chess asks for the PIN', async () => {
+test('a wrong key is refused, and a locked LanHub asks for the PIN', async () => {
   const a = await makeNode('Asha');
   const host = await makeHost(a.n, a.dir, { pin: '1234' });
 
@@ -404,9 +404,9 @@ test('a wrong key is refused, and a locked LAN Chess asks for the PIN', async ()
   await until(() => cli.screen.text.includes('Microsoft Windows'), 'unlocked');
 
   // Locking closes it.
-  host.closeAll('LAN Chess is locked.');
+  host.closeAll('LanHub is locked.');
   await until(() => cli.screen.closed, 'closed on lock');
-  assert.equal(cli.screen.bye, 'LAN Chess is locked.');
+  assert.equal(cli.screen.bye, 'LanHub is locked.');
 
   host.stop();
   assert.equal(fs.existsSync(path.join(a.dir, CLI_FILE)), false, 'cli.json removed');

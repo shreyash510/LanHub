@@ -1,4 +1,4 @@
-# LAN Chess screen sharing: remote control helper.
+# LanHub screen sharing: remote control helper.
 # Started by the sharer's window (media/share/main.js) ONLY after the sharer clicked "Allow",
 # and stopped when they take control back or stop sharing.
 # Reads one command per line from the sharer's window and does it with the Windows SendInput API:

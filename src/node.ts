@@ -119,7 +119,7 @@ export interface Contact {
   ip: string;
   port: number;
   lastSeen: number;
-  /** Their LAN Chess version. */
+  /** Their LanHub version. */
   v?: string;
   /** The (signed) update version they can share, if any. */
   u?: string;
@@ -274,7 +274,7 @@ export interface NodeOptions {
   port?: number;
   /** UDP port for "I am here" messages, or false to turn it off (tests). */
   discoveryPort?: number | false;
-  /** This LAN Chess version (told to others, for updates). */
+  /** This LanHub version (told to others, for updates). */
   version?: string;
 }
 
@@ -522,7 +522,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       server.once('error', (err: NodeJS.ErrnoException) => {
         resolve(
           err.code === 'EADDRINUSE'
-            ? 'LAN Chess is already open in another VS Code window (or another program uses the port). Use that window to chat.'
+            ? 'LanHub is already open in another VS Code window (or another program uses the port). Use that window to chat.'
             : `Could not start: ${err.message}`
         );
       });
@@ -1368,19 +1368,19 @@ export class ChatNode extends EventEmitter<NodeEvents> {
 
   /** Add someone by IP address (for networks where people do not show up by themselves). */
   async addByAddress(ip: string, port = DEFAULT_PORT): Promise<Contact> {
-    if (!this.running) throw new Error('LAN Chess is not running in this window.');
+    if (!this.running) throw new Error('LanHub is not running in this window.');
     ip = ip.trim();
     if (!net.isIP(ip)) throw new Error('That is not an IP address (example: 192.168.1.20).');
     return new Promise((resolve, reject) => {
       const socket = net.connect({ host: ip, port });
       const timer = setTimeout(() => {
         socket.destroy();
-        reject(new Error(`No answer from ${ip}. Is LAN Chess open on that computer?`));
+        reject(new Error(`No answer from ${ip}. Is LanHub open on that computer?`));
       }, timing.connectTimeoutMs);
       socket.once('error', (e: NodeJS.ErrnoException) => {
         clearTimeout(timer);
         reject(
-          new Error(e.code === 'ECONNREFUSED' ? `LAN Chess is not open on ${ip}.` : `Could not reach ${ip}: ${e.message}`)
+          new Error(e.code === 'ECONNREFUSED' ? `LanHub is not open on ${ip}.` : `Could not reach ${ip}: ${e.message}`)
         );
       });
       this.attach(socket, (id) => {

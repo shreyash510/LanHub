@@ -15,7 +15,7 @@ import { HiddenChat } from './hidden';
 import { HiddenTerminal } from './hiddenTerm';
 import { isValidPin, PIN_KEY, PinLock, SecretStore } from './pinLock';
 import { PIN_FILE, runningIn, TermHost } from './termHost';
-import { installVschat } from './vschat';
+import { installLanhub } from './lanhub';
 import { compareVersions, loadSharedSetupUpdate, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
 const NAME_KEY = 'lanChess.name';
@@ -46,7 +46,7 @@ export async function activate(context: vscode.ExtensionContext) {
   node = chat;
 
   // Optional PIN lock: off until the user sets a PIN (⚙ → PIN lock).
-  // The PIN (a salted hash) is also copied to pin.json, so the vschat command asks for the same PIN
+  // The PIN (a salted hash) is also copied to pin.json, so the lanhub command asks for the same PIN
   // when VS Code is not running (it cannot read VS Code's secret storage).
   const pinFile = path.join(dataDir, PIN_FILE);
   const mirrorPin = (v: string | undefined) => {
@@ -56,7 +56,7 @@ export async function activate(context: vscode.ExtensionContext) {
         fs.writeFileSync(pinFile, JSON.stringify({ pin: v }));
       } else fs.rmSync(pinFile, { force: true });
     } catch {
-      /* vschat then runs without asking; VS Code itself is still locked */
+      /* lanhub then runs without asking; VS Code itself is still locked */
     }
   };
   const secrets: SecretStore = {
@@ -76,7 +76,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const unlocked = () => lock.isUnlocked();
   /** Last time the user used the chat (for auto-lock). */
   let lastActive = Date.now();
-  /** True while LAN Chess locks itself (auto-lock), not by the 🔒 button. */
+  /** True while LanHub locks itself (auto-lock), not by the 🔒 button. */
   let autoLocking = false;
 
   /** The chat open in the panel (undefined = the chats list). */
@@ -212,7 +212,7 @@ export async function activate(context: vscode.ExtensionContext) {
     store: state,
     canShowNames: () => unlocked(),
     say: (text, kind, from) => {
-      // A cmd screen is open (Hide or vschat): say it there, no pop-ups.
+      // A cmd screen is open (Hide or lanhub): say it there, no pop-ups.
       if (hiddenOpen()) {
         const line = kind === 'room' ? `${text}  Type /listen to hear it.` : text;
         hiddenTerm.notice(line);
@@ -234,7 +234,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(streaming);
   // While my room is open, the bar at the bottom says so: everything this computer plays goes out.
   const streamBar = vscode.window.createStatusBarItem('lanChess.streaming', vscode.StatusBarAlignment.Left, 49.7);
-  streamBar.name = 'LAN Chess: Streaming';
+  streamBar.name = 'LanHub: Streaming';
   streamBar.command = 'lanChess.media.focus';
   streamBar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   context.subscriptions.push(
@@ -315,7 +315,7 @@ export async function activate(context: vscode.ExtensionContext) {
     stream: () => streaming,
   });
   context.subscriptions.push({ dispose: () => hiddenTerm.close() });
-  // vschat: the same cmd screen in any cmd window outside VS Code (it connects here).
+  // lanhub: the same cmd screen in any cmd window outside VS Code (it connects here).
   const termHost = new TermHost(chat, dataDir, {
     media: () => media.text,
     stream: () => streaming,
@@ -337,7 +337,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (!value) return 'cancelled';
         await lock.setPin(value);
         mirrorPin(await context.secrets.get(PIN_KEY));
-        return 'PIN set. It will be asked when LAN Chess starts.';
+        return 'PIN set. It will be asked when LanHub starts.';
       }
       await removePin();
       return 'PIN removed.';
@@ -491,7 +491,7 @@ export async function activate(context: vscode.ExtensionContext) {
       people.setUnread(unread);
       const online = list.filter((p) => p.online).length;
       status.text = `$(comment-discussion) ${online}` + (unread ? ` · ${unread} new` : '');
-      status.tooltip = `LAN Chess: ${online} online${unread ? `, ${unread} new message${unread === 1 ? '' : 's'}` : ''}. Click to open.`;
+      status.tooltip = `LanHub: ${online} online${unread ? `, ${unread} new message${unread === 1 ? '' : 's'}` : ''}. Click to open.`;
       status.show();
     }, 60);
   };
@@ -514,7 +514,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (hiddenOpen()) return; // hidden: no pop-ups at all (the tab or terminal shows new lines)
     if (!unlocked()) {
       // Locked: never show who wrote or what.
-      const pick = await vscode.window.showInformationMessage('💬 New message in LAN Chess', 'Open');
+      const pick = await vscode.window.showInformationMessage('💬 New message in LanHub', 'Open');
       if (pick === 'Open') view.reveal();
       return;
     }
@@ -667,7 +667,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const addByIp = async () => {
     const ip = await vscode.window.showInputBox({
       title: 'Add a person by IP address',
-      prompt: 'Use this when people do not show up by themselves. They must have LAN Chess open.',
+      prompt: 'Use this when people do not show up by themselves. They must have LanHub open.',
       placeHolder: '192.168.1.20',
       ignoreFocusOut: true,
       validateInput: (v) => (v.trim() ? undefined : 'Type an IP address'),
@@ -675,7 +675,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!ip) return;
     try {
       const c = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `Looking for LAN Chess on ${ip.trim()}…` },
+        { location: vscode.ProgressLocation.Notification, title: `Looking for LanHub on ${ip.trim()}…` },
         () => chat.addByAddress(ip, port)
       );
       openChat(`d:${c.id}`);
@@ -745,7 +745,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await lock.setPin(pin);
     lastActive = Date.now();
     void vscode.window.showInformationMessage(
-      'PIN lock is on. LAN Chess locks when VS Code starts, when you click 🔒, and after a few minutes away.'
+      'PIN lock is on. LanHub locks when VS Code starts, when you click 🔒, and after a few minutes away.'
     );
   };
   const changePin = async () => {
@@ -811,7 +811,7 @@ export async function activate(context: vscode.ExtensionContext) {
       // Locked: close the open chat, so nothing shows behind the lock.
       hidden.close();
       hiddenTerm.close();
-      termHost.closeAll('LAN Chess is locked. Type vschat to unlock it with your PIN.');
+      termHost.closeAll('LanHub is locked. Type lanhub to unlock it with your PIN.');
       openKey = undefined;
       zoneOpen = false;
     }
@@ -848,9 +848,9 @@ export async function activate(context: vscode.ExtensionContext) {
         { id: 'ip', label: '$(plug) Add a person by IP address' },
         { id: 'clearAll', label: '$(trash) Delete all chats', description: 'all messages, on this computer' },
         { id: 'update', label: '$(sync) Check for updates', description: `you have ${myVersion}` },
-        { id: 'all', label: '$(gear) All LAN Chess settings', description: 'port, auto-lock and more' },
+        { id: 'all', label: '$(gear) All LanHub settings', description: 'port, auto-lock and more' },
       ],
-      { title: 'LAN Chess: Profile & Settings' }
+      { title: 'LanHub: Profile & Settings' }
     );
     if (pick?.id === 'window') {
       const ws = winSettings();
@@ -884,7 +884,7 @@ export async function activate(context: vscode.ExtensionContext) {
               { id: 'change', label: '$(key) Change PIN' },
               { id: 'remove', label: '$(unlock) Remove PIN (turn the lock off)' },
             ]
-          : [{ id: 'set', label: '$(lock) Set PIN', description: 'ask for a 4-digit PIN to open LAN Chess' }],
+          : [{ id: 'set', label: '$(lock) Set PIN', description: 'ask for a 4-digit PIN to open LanHub' }],
         { title: 'PIN lock' }
       );
       if (pinPick?.id === 'set') await setPin();
@@ -1007,14 +1007,14 @@ export async function activate(context: vscode.ExtensionContext) {
     try {
       await fs.promises.mkdir(dataDir, { recursive: true });
       let meta: { version: string; sig: string } | undefined;
-      await withFileProgress(`Getting LAN Chess ${peer.version} from ${peer.name}`, async (report) => {
+      await withFileProgress(`Getting LanHub ${peer.version} from ${peer.name}`, async (report) => {
         meta = await chat.fetchUpdate(peer.id, tmp, report);
       });
       const data = await fs.promises.readFile(tmp);
-      // Only a build signed by the LAN Chess developer, and newer than ours.
+      // Only a build signed by the LanHub developer, and newer than ours.
       if (!meta || !verifyUpdate(data, meta) || compareVersions(meta.version, myVersion) <= 0) {
         void vscode.window.showErrorMessage(
-          `The update from ${peer.name} is not signed by the LAN Chess developer, so it was not installed.`
+          `The update from ${peer.name} is not signed by the LanHub developer, so it was not installed.`
         );
         return;
       }
@@ -1022,12 +1022,12 @@ export async function activate(context: vscode.ExtensionContext) {
       saveSharedUpdate(dataDir, data, meta);
       await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(tmp));
       const pick = await vscode.window.showInformationMessage(
-        `LAN Chess ${meta.version} is installed. Reload VS Code to use it.`,
+        `LanHub ${meta.version} is installed. Reload VS Code to use it.`,
         'Reload now'
       );
       if (pick === 'Reload now') void vscode.commands.executeCommand('workbench.action.reloadWindow');
     } catch (e) {
-      void vscode.window.showErrorMessage(`LAN Chess was not updated. ${(e as Error).message}`);
+      void vscode.window.showErrorMessage(`LanHub was not updated. ${(e as Error).message}`);
     } finally {
       updating = false;
       await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
@@ -1037,13 +1037,13 @@ export async function activate(context: vscode.ExtensionContext) {
   const checkUpdates = async (askAlways: boolean) => {
     const offer = chat.updateOffers()[0];
     if (!offer) {
-      if (askAlways) void vscode.window.showInformationMessage(`You have the newest LAN Chess (${myVersion}).`);
+      if (askAlways) void vscode.window.showInformationMessage(`You have the newest LanHub (${myVersion}).`);
       return;
     }
     if (!askAlways && askedUpdate.has(offer.version)) return;
     askedUpdate.add(offer.version);
     const pick = await vscode.window.showInformationMessage(
-      `${offer.name} has a newer LAN Chess (${offer.version}, you have ${myVersion}). Update now?`,
+      `${offer.name} has a newer LanHub (${offer.version}, you have ${myVersion}). Update now?`,
       'Update',
       'Later'
     );
@@ -1184,10 +1184,10 @@ export async function activate(context: vscode.ExtensionContext) {
 
   startError = await chat.start();
   if (!startError) await termHost.start('vscode');
-  else if (runningIn(dataDir) === 'vschat') {
-    startError = 'LAN Chess is running in a vschat window. Type /exit there, then Reload Window to chat here.';
+  else if (runningIn(dataDir) === 'lanhub') {
+    startError = 'LanHub is running in a lanhub window. Type /exit there, then Reload Window to chat here.';
   }
-  if (config().get<boolean>('vschat', true)) installVschat(context, dataDir, port, (s) => console.log(`LAN Chess: ${s}`));
+  if (config().get<boolean>('lanhub', true)) installLanhub(context, dataDir, port, (s) => console.log(`LanHub: ${s}`));
   update();
 }
 

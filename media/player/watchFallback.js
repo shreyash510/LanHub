@@ -1,4 +1,4 @@
-// LAN Chess · Media: watchFallback.js
+// LanHub · Media: watchFallback.js
 // Brought over from vscode-media (built from its TypeScript source). Runs inside Electron.
 "use strict";
 /**

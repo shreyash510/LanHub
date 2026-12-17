@@ -5,24 +5,24 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { hasPathEntry } from './userPath';
 
-/** Where vschat.cmd is put (added to the user's PATH once). */
-export const vschatDir = () => path.join(os.homedir(), '.lanchess', 'bin');
+/** Where lanhub.cmd is put (added to the user's PATH once). */
+export const lanhubDir = () => path.join(os.homedir(), '.lanchess', 'bin');
 
 /**
- * Makes the "vschat" command: vschat.cmd runs VS Code's own Code.exe as Node with out/cli.js,
+ * Makes the "lanhub" command: lanhub.cmd runs VS Code's own Code.exe as Node with out/cli.js,
  * so nothing else needs to be installed. Written again on every start, so it always points to
- * the LAN Chess version that is installed now. Windows only.
+ * the LanHub version that is installed now. Windows only.
  */
-export function installVschat(context: vscode.ExtensionContext, dataDir: string, port: number, log: (s: string) => void) {
+export function installLanhub(context: vscode.ExtensionContext, dataDir: string, port: number, log: (s: string) => void) {
   if (os.platform() !== 'win32') return;
-  const dir = vschatDir();
+  const dir = lanhubDir();
   // In a .cmd file, % starts a variable: double it.
   const q = (s: string) => `"${s.replace(/%/g, '%%')}"`;
   const cli = path.join(context.extensionPath, 'out', 'cli.js');
   const text =
     [
       '@echo off',
-      'rem LAN Chess: the chat in this cmd window. Written by the LAN Chess extension; changes are overwritten.',
+      'rem LanHub: the chat in this cmd window. Written by the LanHub extension; changes are overwritten.',
       'setlocal',
       'set ELECTRON_RUN_AS_NODE=1',
       `${q(process.execPath)} ${q(cli)} --data ${q(dataDir)} --port ${port} %*`,
@@ -30,9 +30,13 @@ export function installVschat(context: vscode.ExtensionContext, dataDir: string,
       'if errorlevel 1 pause',
       'endlocal',
     ].join('\r\n') + '\r\n';
-  const file = path.join(dir, 'vschat.cmd');
+  const file = path.join(dir, 'lanhub.cmd');
   try {
     fs.mkdirSync(dir, { recursive: true });
+    // vschat: the old name of the command (LAN Chess), so people used to it can still type it.
+    const alias = '@echo off\r\ncall "%~dp0lanhub.cmd" %*\r\n';
+    const old = path.join(dir, 'vschat.cmd');
+    if (!fs.existsSync(old) || fs.readFileSync(old, 'utf8') !== alias) fs.writeFileSync(old, alias);
     // A standalone setup may have installed a newer app than this VS Code extension.
     // Keep its Electron-based command until the extension catches up.
     if (fs.existsSync(file)) {
@@ -42,7 +46,7 @@ export function installVschat(context: vscode.ExtensionContext, dataDir: string,
     }
     if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text);
   } catch (e) {
-    log(`could not write vschat.cmd: ${(e as Error).message}`);
+    log(`could not write lanhub.cmd: ${(e as Error).message}`);
     return;
   }
 
@@ -64,7 +68,7 @@ New-ItemProperty -Path $k -Name Path -Value $new -PropertyType $kind -Force | Ou
 [Environment]::SetEnvironmentVariable('LANCHESS_PATH_CHANGED', $null, 'User')
 `;
   execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true }, (err) => {
-    if (err) log(`could not add vschat to PATH: ${err.message}`);
+    if (err) log(`could not add lanhub to PATH: ${err.message}`);
   });
 }
 

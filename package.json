@@ -1,8 +1,8 @@
 {
   "name": "vscode-chess",
-  "displayName": "LAN Chess",
-  "description": "Chat with people and groups on the same network, inside VS Code. No server, no sign-up.",
-  "version": "0.20.18",
+  "displayName": "LanHub",
+  "description": "Your office on the local network: chat and groups, games, media, screen sharing and more. Inside VS Code or any cmd window (lanhub). No server, no sign-up.",
+  "version": "0.21.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -23,7 +23,7 @@
       "activitybar": [
         {
           "id": "lanChess",
-          "title": "LAN Chess",
+          "title": "LanHub",
           "icon": "media/icon.svg"
         }
       ]
@@ -72,146 +72,146 @@
       {
         "command": "lanChess.open",
         "title": "Open Chats",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.zone",
         "title": "Open or Close Zone",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.openChat",
         "title": "Open a Chat",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.newGroup",
         "title": "New Group",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(organization)"
       },
       {
         "command": "lanChess.addByIp",
         "title": "Add a Person by IP Address",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(person-add)"
       },
       {
         "command": "lanChess.settings",
         "title": "Profile & Settings",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(settings-gear)"
       },
       {
         "command": "lanChess.rename",
         "title": "Change My Name",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.checkUpdates",
         "title": "Check for Updates (from colleagues)",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.lock",
         "title": "Lock Now",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(lock)"
       },
       {
         "command": "lanChess.popOut",
         "title": "Open in Separate Window",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(link-external)"
       },
       {
         "command": "lanChess.zoneOpen",
         "title": "Open the Zone",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(game)"
       },
       {
         "command": "lanChess.shareStart",
         "title": "Share my screen",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(device-desktop)"
       },
       {
         "command": "lanChess.shareStop",
         "title": "Stop sharing my screen",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(debug-stop)"
       },
       {
         "command": "lanChess.shareWatch",
         "title": "Watch a shared screen",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.shareShow",
         "title": "Show my sharing bar",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.mediaOpenUrl",
         "title": "Media: Play a Video Link",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(play)"
       },
       {
         "command": "lanChess.mediaNext",
         "title": "Media: Next in the List",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.mediaSkip",
         "title": "Media: Skip the Ad",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.mediaYouTube",
         "title": "Media: Open YouTube",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.mediaBrowser",
         "title": "Media: Open Browser",
-        "category": "LAN Chess"
+        "category": "LanHub"
       },
       {
         "command": "lanChess.mediaAppearance",
         "title": "Media: Appearance (Transparency & Darkness)",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(settings-gear)"
       },
       {
         "command": "lanChess.hide",
         "title": "Hide Chat (show it as a cmd terminal)",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(eye-closed)"
       },
       {
         "command": "lanChess.shareAsk",
         "title": "Ask to See Someone's Screen",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(device-desktop)"
       },
       {
         "command": "lanChess.mediaHide",
         "title": "Media: Hide (listen from the cmd terminal)",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(eye-closed)"
       },
       {
         "command": "lanChess.plainOn",
         "title": "Games Without Colors (theme shades only)",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(color-mode)"
       },
       {
         "command": "lanChess.plainOff",
         "title": "Games With Colors",
-        "category": "LAN Chess",
+        "category": "LanHub",
         "icon": "$(symbol-color)"
       }
     ],
@@ -324,7 +324,7 @@
       ]
     },
     "configuration": {
-      "title": "LAN Chess",
+      "title": "LanHub",
       "properties": {
         "lanChess.port": {
           "type": "integer",
@@ -363,7 +363,7 @@
           "default": 5,
           "minimum": 0,
           "maximum": 240,
-          "description": "With a PIN set: lock LAN Chess after this many minutes away from the chat (0 = only when VS Code starts or you click the lock)."
+          "description": "With a PIN set: lock LanHub after this many minutes away from the chat (0 = only when VS Code starts or you click the lock)."
         },
         "lanChess.window.transparency": {
           "type": "integer",
@@ -442,10 +442,10 @@
           "default": true,
           "description": "Zone: games without colours (the default). Only your theme's own shades; Ludo players are told apart by shapes (â— â–² â–  â—†) and snakes by patterns. Turn off for colours."
         },
-        "lanChess.vschat": {
+        "lanChess.lanhub": {
           "type": "boolean",
           "default": true,
-          "description": "Windows: make the \"vschat\" command, so typing vschat in any cmd window opens the chat there (with /youtube, /play and the other commands). Open a new cmd window after the first start."
+          "description": "Windows: make the \"lanhub\" command, so typing lanhub in any cmd window opens the chat there (with /youtube, /play and the other commands). Open a new cmd window after the first start."
         },
         "lanChess.media.autoSkipAds": {
           "type": "boolean",

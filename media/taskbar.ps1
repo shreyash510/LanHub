@@ -1,4 +1,4 @@
-# LAN Chess taskbar helper (Windows only).
+# LanHub taskbar helper (Windows only).
 # Flashes the VS Code taskbar button and shows a red count on its icon.
 # Reads one command per line from stdin: "flash", "badge <n>" (0 = remove).
 param([int]$StartPid, [string]$Hint = '')

@@ -1,4 +1,4 @@
-// LAN Chess · Media: browserWindow.js
+// LanHub · Media: browserWindow.js
 // Brought over from vscode-media (built from its TypeScript source). Runs inside Electron.
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
@@ -124,7 +124,7 @@ class BrowserWin {
             minHeight: MIN_HEIGHT,
             // Page fullscreen (videos) fills this window only, not the screen.
             fullscreenable: false,
-            title: 'Browser — LAN Chess',
+            title: 'Browser — LanHub',
             backgroundColor: '#1f1f1f',
             autoHideMenuBar: true,
         });
@@ -194,7 +194,7 @@ class BrowserWin {
             wc.on(ev, () => this.pushState());
         }
         wc.on('page-title-updated', (_e, title) => {
-            win.setTitle(title ? `${title} — Browser` : 'Browser — LAN Chess');
+            win.setTitle(title ? `${title} — Browser` : 'Browser — LanHub');
         });
         wc.on('dom-ready', () => {
             this.dimCssKey = undefined;

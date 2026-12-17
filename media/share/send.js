@@ -1,4 +1,4 @@
-// LAN Chess screen sharing: the sharer's window.
+// LanHub screen sharing: the sharer's window.
 // 1. Pick a screen or window. 2. Answer each viewer's video link offer with that picture.
 'use strict';
 const $ = (id) => document.getElementById(id);

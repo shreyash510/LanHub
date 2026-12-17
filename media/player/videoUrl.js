@@ -1,4 +1,4 @@
-// LAN Chess · Media: videoUrl.js
+// LanHub · Media: videoUrl.js
 // Brought over from vscode-media (built from its TypeScript source). Runs inside Electron.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });

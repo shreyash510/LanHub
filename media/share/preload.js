@@ -1,4 +1,4 @@
-// LAN Chess screen sharing: the small, safe API the sharing pages can use (window.share).
+// LanHub screen sharing: the small, safe API the sharing pages can use (window.share).
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 

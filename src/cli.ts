@@ -16,14 +16,14 @@ import { TermCore } from './termCore';
 import { CLI_FILE, CliInfo, PIN_FILE, PinAsk, readLines, send, TermHost, ToCli } from './termHost';
 
 /**
- * vschat: LAN Chess's cmd screen in any cmd window (type "vschat").
+ * lanhub: LanHub's cmd screen in any cmd window (type "lanhub").
  *
- * - LAN Chess already running (in VS Code, or in another vschat window): connect to it, and it
+ * - LanHub already running (in VS Code, or in another lanhub window): connect to it, and it
  *   runs the screen (termHost.ts). Nothing runs twice.
- * - Not running: run LAN Chess right here, with the same chats (store.json), the same name and
- *   the same PIN. Other vschat windows then connect to this one.
+ * - Not running: run LanHub right here, with the same chats (store.json), the same name and
+ *   the same PIN. Other lanhub windows then connect to this one.
  *
- * Started by vschat.cmd, which the extension writes (vschat.ts). It runs VS Code's own Code.exe as
+ * Started by lanhub.cmd, which the extension writes (lanhub.ts). It runs VS Code's own Code.exe as
  * Node (ELECTRON_RUN_AS_NODE), so nothing else needs to be installed.
  */
 
@@ -76,7 +76,7 @@ function quit(text?: string, code = 0) {
   process.exit(code);
 }
 
-// ── Connect to LAN Chess that is already running ──
+// ── Connect to LanHub that is already running ──
 
 function readInfo(dataDir: string): CliInfo | undefined {
   try {
@@ -87,7 +87,7 @@ function readInfo(dataDir: string): CliInfo | undefined {
   }
 }
 
-/** Resolves false if nothing answers (LAN Chess is not running). Otherwise it never resolves: vschat runs until it quits. */
+/** Resolves false if nothing answers (LanHub is not running). Otherwise it never resolves: lanhub runs until it quits. */
 function attach(info: CliInfo): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.connect(info.pipe);
@@ -101,7 +101,7 @@ function attach(info: CliInfo): Promise<boolean> {
     socket.once('connect', () => {
       up = true;
       socket.setTimeout(0);
-      // An older LAN Chess runs (VS Code not reloaded yet): it would draw its old screen (it opened the first
+      // An older LanHub runs (VS Code not reloaded yet): it would draw its old screen (it opened the first
       // chat, so a typed "cls" went to a group). Don't join it; say what to do.
       const older = olderHostNote(info, myVersion());
       if (older) {
@@ -124,9 +124,9 @@ function attach(info: CliInfo): Promise<boolean> {
   });
 }
 
-// ── Run LAN Chess here ──
+// ── Run LanHub here ──
 
-/** The PIN that VS Code keeps a copy of (pin.json); vschat only reads it. */
+/** The PIN that VS Code keeps a copy of (pin.json); lanhub only reads it. */
 function pinSecrets(dataDir: string): SecretStore {
   const file = path.join(dataDir, PIN_FILE);
   return {
@@ -164,7 +164,7 @@ function myName(dataDir: string): string {
   return cleanName(os.userInfo().username);
 }
 
-/** This vschat's own version (from its package.json). */
+/** This lanhub's own version (from its package.json). */
 function myVersion(): string {
   try {
     return String(JSON.parse(fs.readFileSync(path.join(extDir, 'package.json'), 'utf8')).version);
@@ -174,15 +174,15 @@ function myVersion(): string {
 }
 
 /**
- * vschat joins the LAN Chess that already runs, and that one draws the screen. When it is an older VS Code
+ * lanhub joins the LanHub that already runs, and that one draws the screen. When it is an older VS Code
  * extension, the window shows the old behaviour and misses new commands: say so, instead of looking broken.
  */
 function olderHostNote(info: CliInfo, mine: string): string | undefined {
   if (info.v && compareVersions(info.v, mine) >= 0) return undefined;
   const theirs = info.v ?? 'an older version';
-  return info.kind === 'vschat'
-    ? `Another vschat window runs LAN Chess ${theirs}, older than this vschat (${mine}).\r\nType /exit in that window, then type vschat again.`
-    : `VS Code runs LAN Chess ${theirs}, older than this vschat (${mine}).\r\nIn VS Code: install the new LAN Chess (.vsix) and Reload Window (or close VS Code), then type vschat again.`;
+  return info.kind === 'lanhub'
+    ? `Another lanhub window runs LanHub ${theirs}, older than this lanhub (${mine}).\r\nType /exit in that window, then type lanhub again.`
+    : `VS Code runs LanHub ${theirs}, older than this lanhub (${mine}).\r\nIn VS Code: install the new LanHub (.vsix) and Reload Window (or close VS Code), then type lanhub again.`;
 }
 
 async function standalone(dataDir: string, port: number) {
@@ -192,14 +192,14 @@ async function standalone(dataDir: string, port: number) {
   if (error) {
     return quit(
       /already open|EADDRINUSE/.test(error)
-        ? 'LAN Chess is already running on this computer (in VS Code or another vschat), but vschat cannot reach it.\r\n' +
-            'Update LAN Chess in VS Code and Reload Window, or close the other one, then type vschat again.'
+        ? 'LanHub is already running on this computer (in VS Code or another lanhub), but lanhub cannot reach it.\r\n' +
+            'Update LanHub in VS Code and Reload Window, or close the other one, then type lanhub again.'
         : error,
       1
     );
   }
 
-  // Colleagues get updates from this computer also while only vschat runs (the same signed copy VS Code shares).
+  // Colleagues get updates from this computer also while only lanhub runs (the same signed copy VS Code shares).
   const shared = loadSharedUpdate(dataDir);
   if (shared && compareVersions(shared.version, version) >= 0) chat.setShare(shared);
   const vscodeStore = path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Code', 'User', 'globalStorage', 'turbosoft.vscode-chess');
@@ -228,7 +228,7 @@ async function standalone(dataDir: string, port: number) {
       const code = await new Promise<number>((resolve, reject) => { child.once('error', reject); child.once('exit', (n) => resolve(n ?? 1)); });
       rawOn();
       if (code !== 0) throw new Error(`setup exited with code ${code}`);
-      return `LAN Chess ${meta.version} installed. Open a new cmd window and type vschat.`;
+      return `LanHub ${meta.version} installed. Open a new cmd window and type lanhub.`;
     } finally {
       stdin.setRawMode?.(true);
       await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
@@ -281,7 +281,7 @@ async function standalone(dataDir: string, port: number) {
     host?.notice(line);
   });
 
-  // Other vschat windows connect to this one.
+  // Other lanhub windows connect to this one.
   host = new TermHost(chat, dataDir, {
     media: () => media.text,
     stream: () => streaming,
@@ -298,7 +298,7 @@ async function standalone(dataDir: string, port: number) {
     unlock: (pin) => lock.unlock(pin),
     changed: () => undefined,
   });
-  await host.start('vschat');
+  await host.start('lanhub');
 
   let closing = false;
   const close = (text?: string) => {
@@ -331,7 +331,7 @@ async function standalone(dataDir: string, port: number) {
     const offer = chat.setupUpdateOffers()[0];
     if (offer && !mentionedUpdates.has(offer.version)) {
       mentionedUpdates.add(offer.version);
-      core?.notice(`LAN Chess ${offer.version} is available from ${offer.name}. Type /update to verify and install.`);
+      core?.notice(`LanHub ${offer.version} is available from ${offer.name}. Type /update to verify and install.`);
     }
   });
 
@@ -373,11 +373,11 @@ async function standalone(dataDir: string, port: number) {
 async function main() {
   const a = args();
   if (a.help) {
-    stdout.write('vschat: LAN Chess chat in this window. Type /help inside for the commands, /exit to close.\n');
+    stdout.write('lanhub: LanHub chat in this window. Type /help inside for the commands, /exit to close.\n');
     return;
   }
   if (!stdin.isTTY || !stdout.isTTY) {
-    process.stderr.write('vschat needs a cmd or terminal window.\n');
+    process.stderr.write('lanhub needs a cmd or terminal window.\n');
     process.exitCode = 1;
     return;
   }
@@ -386,4 +386,4 @@ async function main() {
   await standalone(a.data, a.port);
 }
 
-void main().catch((e) => quit(`vschat: ${(e as Error).message}`, 1));
+void main().catch((e) => quit(`lanhub: ${(e as Error).message}`, 1));

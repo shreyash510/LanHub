@@ -9,7 +9,7 @@ import type { CardStatus } from './floatingCard';
 
 export type NextResult = { title: string; at: number } | { error: string };
 
-/** For the cmd terminal (in VS Code, and the vschat command): search, play (sound only), control, what is playing. */
+/** For the cmd terminal (in VS Code, and the lanhub command): search, play (sound only), control, what is playing. */
 export interface MediaText {
   search(query: string): Promise<YtVideo[]>;
   /** A link or video id. hidden = sound only. at = its place in the list (setList). Returns an error message, or undefined. */
@@ -39,7 +39,7 @@ export interface MediaCoreOptions {
 
 /**
  * The part of Media with no VS Code in it: the player (floating card), Recent and Saved, the play list
- * and Next. The Media section (index.ts) and the vschat command (cli.ts) both use it.
+ * and Next. The Media section (index.ts) and the lanhub command (cli.ts) both use it.
  */
 export function createMediaCore(o: MediaCoreOptions) {
   const server = new PlayerServer(path.join(o.extensionPath, 'media', 'player'));
@@ -93,7 +93,7 @@ export function createMediaCore(o: MediaCoreOptions) {
 
   /** Plays a link in the floating card. Returns an error message, or undefined. */
   const playUrl = async (url: string, hidden = false, at?: number): Promise<string | undefined> => {
-    if (o.isLocked()) return 'LAN Chess is locked.';
+    if (o.isLocked()) return 'LanHub is locked.';
     const match = resolve(url);
     if (!match) return unsupported();
     try {

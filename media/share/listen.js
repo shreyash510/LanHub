@@ -1,4 +1,4 @@
-// LAN Chess Streaming: a listener's hidden window. Asks the room owner for the sound and plays it.
+// LanHub Streaming: a listener's hidden window. Asks the room owner for the sound and plays it.
 'use strict';
 const audio = document.getElementById('a');
 const params = new URLSearchParams(location.search);

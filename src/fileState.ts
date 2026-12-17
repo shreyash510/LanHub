@@ -5,7 +5,7 @@ import * as path from 'path';
 const stampOf = (s: fs.Stats) => `${s.mtimeMs}:${s.size}`;
 
 /**
- * A small key/value store in a JSON file (vscode.Memento-like), so VS Code and the vschat command
+ * A small key/value store in a JSON file (vscode.Memento-like), so VS Code and the lanhub command
  * share it (VS Code's own globalState cannot be read from outside VS Code).
  * The file is read again when it changed on disk, so the other side's writes show up.
  */

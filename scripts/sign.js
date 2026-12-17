@@ -1,5 +1,5 @@
-// Signs the built .vsix so colleagues' LAN Chess will accept it as an update,
-// and puts it in this computer's LAN Chess folder so it is shared on the network.
+// Signs the built .vsix so colleagues' LanHub will accept it as an update,
+// and puts it in this computer's LanHub folder so it is shared on the network.
 //
 // The private key is in %USERPROFILE%\.lanchess\update-signing-key.pem (never in the repo).
 // Without it, the .vsix is still built but cannot be shared as an update.
@@ -24,7 +24,7 @@ const sig = crypto.sign(null, Buffer.from(`${pkg.version}\n${hash}`), fs.readFil
 fs.writeFileSync(vsix + '.sig', sig);
 console.log(`Signed ${path.basename(vsix)}`);
 
-// Share it from this computer (VS Code's storage folder for LAN Chess).
+// Share it from this computer (VS Code's storage folder for LanHub).
 const appData = process.env.APPDATA || path.join(os.homedir(), '.config');
 const dir = path.join(appData, 'Code', 'User', 'globalStorage', 'turbosoft.vscode-chess', 'update');
 fs.mkdirSync(dir, { recursive: true });

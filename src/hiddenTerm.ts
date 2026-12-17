@@ -9,7 +9,7 @@ import { TermCore } from './termCore';
  * Hide (default): the chat as a terminal named "cmd". It looks like a Windows
  * command prompt; messages are lines, typing + Enter sends. Media can be
  * searched and played from here, sound only (the video card stays hidden).
- * The screen itself is TermCore (termCore.ts), the same one the vschat command uses.
+ * The screen itself is TermCore (termCore.ts), the same one the lanhub command uses.
  */
 export class HiddenTerminal {
   private term?: vscode.Terminal;

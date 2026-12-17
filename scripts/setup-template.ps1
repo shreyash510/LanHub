@@ -3,13 +3,16 @@ $ErrorActionPreference = 'Stop'
 $Version = '@@VERSION@@'
 $ExpectedHash = '@@SHA256@@'
 $Payload = '@@PAYLOAD@@'
-$InstallRoot = Join-Path $env:LOCALAPPDATA 'LanChess\app'
+$InstallRoot = Join-Path $env:LOCALAPPDATA 'LanHub\app'
+# Left by LAN Chess (the old name): taken away on install and uninstall. (Chats stay where they are.)
+$OldInstall = Join-Path $env:LOCALAPPDATA 'LanChess'
+$OldShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\LAN Chess (cmd).lnk'
 $VersionDir = Join-Path $InstallRoot $Version
 $BinDir = Join-Path $env:USERPROFILE '.lanchess\bin'
 $DataDir = Join-Path $env:APPDATA 'LanChess'
 $GlobalStore = Join-Path $env:APPDATA 'Code\User\globalStorage\turbosoft.vscode-chess'
 
-# VS Code's command line (code.cmd), if VS Code is installed: the LAN Chess extension is installed there too.
+# VS Code's command line (code.cmd), if VS Code is installed: the LanHub extension is installed there too.
 function Find-VSCode {
   $c = Get-Command code.cmd -ErrorAction SilentlyContinue
   if ($c) { return $c.Source }
@@ -22,7 +25,7 @@ function Find-VSCode {
   return $null
 }
 $Code = if ($NoVSCode) { $null } else { Find-VSCode }
-# With VS Code, vschat and the extension must use the same folder: the same chats, name and PIN.
+# With VS Code, lanhub and the extension must use the same folder: the same chats, name and PIN.
 if ($Code -or (Test-Path $GlobalStore)) { $DataDir = $GlobalStore }
 $ElectronVersion = '45.5.0'
 $ElectronArch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
@@ -69,7 +72,7 @@ function Get-File([string]$Url, [string]$Out, [switch]$Quiet) {
   $req = [Net.HttpWebRequest]::Create($Url)
   $req.Timeout = 30000
   $req.ReadWriteTimeout = 60000
-  $req.UserAgent = 'LanChess-Setup'
+  $req.UserAgent = 'LanHub-Setup'
   $res = $req.GetResponse()
   $total = $res.ContentLength
   $in = $res.GetResponseStream()
@@ -147,7 +150,7 @@ function Expand-Zip([string]$Zip, [string]$Dest) {
         } catch { $locked += $f.Name }
       }
       Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-      if ($locked.Count) { throw "In use: $($locked -join ', '). Close VS Code and every vschat window, then run the setup again." }
+      if ($locked.Count) { throw "In use: $($locked -join ', '). Close VS Code and every lanhub window, then run the setup again." }
       return
     } catch {
       $last = $_.Exception.Message
@@ -167,33 +170,38 @@ function Write-Commands {
   $cli = Join-Path $VersionDir 'out\cli.js'
   $data = $DataDir
   $v = "@echo off`r`nrem LANCHESS_STANDALONE_VERSION=$Version`r`nsetlocal`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %*`r`nif errorlevel 1 pause`r`nendlocal`r`n"
-  [IO.File]::WriteAllText((Join-Path $BinDir 'vschat.cmd'), $v, [Text.Encoding]::ASCII)
-  $l = "@echo off`r`ncall `"%~dp0vschat.cmd`" %*`r`n"
-  [IO.File]::WriteAllText((Join-Path $BinDir 'lanchess.cmd'), $l, [Text.Encoding]::ASCII)
+  [IO.File]::WriteAllText((Join-Path $BinDir 'lanhub.cmd'), $v, [Text.Encoding]::ASCII)
+  # vschat: the old name of the command, so people used to it can still type it.
+  $l = "@echo off`r`ncall `"%~dp0lanhub.cmd`" %*`r`n"
+  [IO.File]::WriteAllText((Join-Path $BinDir 'vschat.cmd'), $l, [Text.Encoding]::ASCII)
+  Remove-Item -LiteralPath (Join-Path $BinDir 'lanchess.cmd') -Force -ErrorAction SilentlyContinue
 }
 
 if ($Uninstall) {
   Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\LAN Chess (cmd).lnk') -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $BinDir 'vschat.cmd') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\LanHub (cmd).lnk') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $BinDir 'lanhub.cmd') -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath (Join-Path $BinDir 'lanchess.cmd') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $BinDir 'vschat.cmd') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $OldInstall -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $OldShortcut -Force -ErrorAction SilentlyContinue
   Update-UserPath $false
   if ($Code) {
     $ErrorActionPreference = 'Continue'
     & $Code --uninstall-extension turbosoft.vscode-chess 2>&1 | Out-Null
     $ok = $LASTEXITCODE -eq 0
     $ErrorActionPreference = 'Stop'
-    if ($ok) { Write-Host 'The LAN Chess extension was removed from VS Code.' }
+    if ($ok) { Write-Host 'The LanHub extension was removed from VS Code.' }
   }
   if ($RemoveData) { Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue }
-  Write-Host 'LAN Chess was uninstalled.'
+  Write-Host 'LanHub was uninstalled.'
   if (-not $RemoveData) { Write-Host "Chats and settings were kept in $DataDir" }
   exit 0
 }
 
 try {
 Write-Host ''
-Write-Host "LAN Chess setup $Version" -ForegroundColor White
+Write-Host "LanHub setup $Version" -ForegroundColor White
 Write-Host "  app:   $VersionDir"
 Write-Host "  chats: $DataDir"
 if ($Code) { Write-Host "  VS Code found: the extension is installed too" }
@@ -206,7 +214,7 @@ $actualHash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', 
 if ($actualHash -ne $ExpectedHash) { throw 'The setup file failed its SHA-256 check (damaged copy?). Get the file again.' }
 Ok "the file is complete ($(MB $bytes.Length))"
 
-Step "Unpacking LAN Chess $Version"
+Step "Unpacking LanHub $Version"
 New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
 $payloadZip = Join-Path $env:TEMP ('lanchess-' + [Guid]::NewGuid().ToString('N') + '.zip')
 [IO.File]::WriteAllBytes($payloadZip, $bytes)
@@ -247,38 +255,40 @@ if ($electronReady) {
   Ok
 }
 
-Step 'Adding the vschat command'
+Step 'Adding the lanhub command'
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 Write-Commands
 Update-UserPath $true
-Note "vschat and lanchess in $BinDir (added to your PATH)"
+Note "lanhub (and the old name vschat) in $BinDir (added to your PATH)"
+Remove-Item -LiteralPath $OldInstall -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $OldShortcut -Force -ErrorAction SilentlyContinue
 $shortcutDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 New-Item -ItemType Directory -Force -Path $shortcutDir | Out-Null
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $shortcutDir 'LAN Chess (cmd).lnk'))
-$shortcut.TargetPath = Join-Path $BinDir 'vschat.cmd'
+$shortcut = $shell.CreateShortcut((Join-Path $shortcutDir 'LanHub (cmd).lnk'))
+$shortcut.TargetPath = Join-Path $BinDir 'lanhub.cmd'
 $shortcut.WorkingDirectory = $env:USERPROFILE
 $shortcut.Save()
-Note 'Start menu: LAN Chess (cmd)'
+Note 'Start menu: LanHub (cmd)'
 $firewallNote = $null
 try {
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $principal = New-Object Security.Principal.WindowsPrincipal($identity)
   if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     # TCP 47800: chatting. UDP 47801: finding people on the network.
-    New-NetFirewallRule -DisplayName 'LAN Chess (chat, TCP 47800)' -Direction Inbound -Protocol TCP -LocalPort 47800 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
-    New-NetFirewallRule -DisplayName 'LAN Chess (find people, UDP 47801)' -Direction Inbound -Protocol UDP -LocalPort 47801 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
+    New-NetFirewallRule -DisplayName 'LanHub (chat, TCP 47800)' -Direction Inbound -Protocol TCP -LocalPort 47800 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
+    New-NetFirewallRule -DisplayName 'LanHub (find people, UDP 47801)' -Direction Inbound -Protocol UDP -LocalPort 47801 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
     Note 'firewall: allowed on Private networks'
-  } else { $firewallNote = 'The first time you type vschat, Windows may ask about the firewall: allow Private networks, or others cannot find you.' }
-} catch { $firewallNote = 'Windows Firewall could not be configured. Allow LAN Chess on Private networks to chat.' }
+  } else { $firewallNote = 'The first time you type lanhub, Windows may ask about the firewall: allow Private networks, or others cannot find you.' }
+} catch { $firewallNote = 'Windows Firewall could not be configured. Allow LanHub on Private networks to chat.' }
 Ok
 
-# VS Code: install the same LAN Chess as an extension (chat panel, Zone, Media, sharing).
+# VS Code: install the same LanHub as an extension (chat panel, Zone, Media, sharing).
 Step 'VS Code extension'
 $vsix = Join-Path $VersionDir 'extension.vsix'
 $reload = $false
 if ($Code -and (Test-Path -LiteralPath $vsix)) {
-  Note 'installing LAN Chess in VS Code (10-20 seconds)...'
+  Note 'installing LanHub in VS Code (10-20 seconds)...'
   # VS Code prints warnings on stderr; in Windows PowerShell 5.1 that must not stop the setup.
   $ErrorActionPreference = 'Continue'
   $out = & $Code --install-extension $vsix --force 2>&1
@@ -288,20 +298,20 @@ if ($Code -and (Test-Path -LiteralPath $vsix)) {
     Ok 'installed in VS Code'
     $reload = $true
   } else {
-    Note "could not install it ($($out | Select-Object -Last 1)). vschat works anyway."
+    Note "could not install it ($($out | Select-Object -Last 1)). lanhub works anyway."
     Note "to try by hand: code --install-extension `"$vsix`" --force"
   }
 } elseif ($NoVSCode) {
   Note 'skipped (-NoVSCode)'
 } else {
-  Note 'VS Code was not found: only vschat was installed. Run this setup again after installing VS Code to add it.'
+  Note 'VS Code was not found: only lanhub was installed. Run this setup again after installing VS Code to add it.'
 }
 
 Write-Host ''
-Write-Host "LAN Chess $Version is installed (took $([int]$Clock.Elapsed.TotalSeconds) s)." -ForegroundColor Green
+Write-Host "LanHub $Version is installed (took $([int]$Clock.Elapsed.TotalSeconds) s)." -ForegroundColor Green
 Write-Host 'Next:'
 if ($reload) { Write-Host '  - If VS Code is open: Ctrl+Shift+P > Reload Window' }
-Write-Host '  - Open a NEW cmd window and type: vschat'
+Write-Host '  - Open a NEW cmd window and type: lanhub'
 if ($firewallNote) { Write-Host "  - $firewallNote" }
 } catch {
   Write-Host ''

@@ -102,20 +102,20 @@ export class ChatWindow {
     };
     proc.on('exit', gone);
     proc.on('error', (e) => {
-      void vscode.window.showErrorMessage(`LAN Chess could not open a separate window (${e.message}).`);
+      void vscode.window.showErrorMessage(`LanHub could not open a separate window (${e.message}).`);
       gone();
     });
   }
 }
 
 /**
- * Electron for the LAN Chess windows (chat window, screen sharing): vscode-media's copy if it is
+ * Electron for the LanHub windows (chat window, screen sharing): vscode-media's copy if it is
  * there, else downloaded once (with a progress bar). Undefined (after telling the user) if it fails.
  */
 export async function findElectron(extensionPath: string, storageDir: string): Promise<string | undefined> {
   try {
     return await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: 'LAN Chess: setting up windows (one time)' },
+      { location: vscode.ProgressLocation.Notification, title: 'LanHub: setting up windows (one time)' },
       async (p) => {
         let last = 0;
         return ensureElectron(
@@ -132,7 +132,7 @@ export async function findElectron(extensionPath: string, storageDir: string): P
     );
   } catch (e) {
     void vscode.window.showErrorMessage(
-      `LAN Chess could not set up its window (${(e as Error).message}). Check your internet connection and try again.`
+      `LanHub could not set up its window (${(e as Error).message}). Check your internet connection and try again.`
     );
     return undefined;
   }

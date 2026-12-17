@@ -1,4 +1,4 @@
-// LAN Chess window: gives the chat page the same small API it has inside VS Code.
+// LanHub window: gives the chat page the same small API it has inside VS Code.
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 

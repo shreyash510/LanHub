@@ -12,7 +12,7 @@ interface IncomingShare {
 
 /**
  * Screen sharing. The picture goes straight from the sharer's window to each
- * viewer's window (WebRTC on the local network); LAN Chess only carries the
+ * viewer's window (WebRTC on the local network); LanHub only carries the
  * short setup messages and "I am sharing with you".
  *  - Only the people the sharer picked are told, and only they get an answer.
  *  - The sharer always sees a "Sharing — Stop" bar.
@@ -230,7 +230,7 @@ export class Sharing {
       this.told.add(from);
       const text = this.hooks.canShowNames()
         ? `🖥 ${this.node.nameOf(from)} is sharing their screen with you.`
-        : '🖥 Someone is sharing their screen with you (unlock LAN Chess to watch).';
+        : '🖥 Someone is sharing their screen with you (unlock LanHub to watch).';
       void vscode.window.showInformationMessage(text, 'Watch').then((pick) => {
         if (pick === 'Watch') void vscode.commands.executeCommand('lanChess.shareWatch', from);
       });
@@ -266,7 +266,7 @@ export class Sharing {
     delete env.ELECTRON_RUN_AS_NODE;
     const main = path.join(this.extensionPath, 'media', 'share', 'main.js');
     const proc = spawn(exe, [main, ...args], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-    proc.on('error', (e) => void vscode.window.showErrorMessage(`LAN Chess screen sharing could not start (${e.message}).`));
+    proc.on('error', (e) => void vscode.window.showErrorMessage(`LanHub screen sharing could not start (${e.message}).`));
     return proc;
   }
 

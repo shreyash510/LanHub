@@ -38,9 +38,9 @@ export interface StreamDeps {
 const ALLOWED_WHILE_LOCKED = new Set(['ready', 'openLock']);
 
 export interface SidebarDeps {
-  /** Is LAN Chess locked (its PIN lock)? Then Media shows nothing. */
+  /** Is LanHub locked (its PIN lock)? Then Media shows nothing. */
   isLocked: () => boolean;
-  /** Show the LAN Chess lock screen (to type the PIN). */
+  /** Show the LanHub lock screen (to type the PIN). */
   openLock: () => void;
   history: History;
   saved: History;
@@ -76,7 +76,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     deps.stream?.onDidChange(() => this.postStream());
   }
 
-  /** Call when LAN Chess locks or unlocks. */
+  /** Call when LanHub locks or unlocks. */
   lockChanged() {
     void this.postLockState();
   }
@@ -307,7 +307,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
 <body>
   <div id="lock" hidden>
     <svg class="icon-lock" viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 5a3 3 0 1 1 6 0v3H9zm3 7a2 2 0 0 1 1 3.7V20h-2v-2.3A2 2 0 0 1 12 14z"/></svg>
-    <h2 id="lock-title">LAN Chess is locked</h2>
+    <h2 id="lock-title">LanHub is locked</h2>
     <p id="lock-hint">Unlock it with your PIN to use Media.</p>
     <button class="primary" id="pin-go">Unlock</button>
   </div>
@@ -616,7 +616,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
     }
   });
 
-  // ---- Lock: LAN Chess's own PIN lock covers Media too ----
+  // ---- Lock: LanHub's own PIN lock covers Media too ----
   function wipeData() {
     // Remove anything private from the page while locked.
     $('recent').textContent = '';

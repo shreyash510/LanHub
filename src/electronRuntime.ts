@@ -8,7 +8,7 @@ import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
 
 /**
- * Finds or installs the Electron runtime for the LAN Chess window.
+ * Finds or installs the Electron runtime for the LanHub window.
  * (Copied from vscode-media; it can also use the copy vscode-media already downloaded.)
  *
  *  - Development: uses node_modules/electron (from `npm install`).

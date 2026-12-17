@@ -2,7 +2,7 @@ import { ChildProcess, spawn } from 'child_process';
 import * as path from 'path';
 import { CardSettings, DEFAULT_SETTINGS } from './settings';
 
-/** Where the player writes its log lines (VS Code's output channel, or nothing in the vschat command). */
+/** Where the player writes its log lines (VS Code's output channel, or nothing in the lanhub command). */
 export interface CardLog {
   append(s: string): void;
   appendLine(s: string): void;
@@ -19,7 +19,7 @@ export interface CardHandlers {
 
 /**
  * Launches and talks to the Electron process (floating card + YouTube window + browser). From vscode-media.
- * No VS Code in here, so the vschat command (cli.ts) can play music too.
+ * No VS Code in here, so the lanhub command (cli.ts) can play music too.
  */
 export class FloatingCard {
   private proc?: ChildProcess;
@@ -30,13 +30,13 @@ export class FloatingCard {
 
   constructor(
     private readonly extensionPath: string,
-    /** Finds Electron: the same copy LAN Chess uses for its other windows (downloaded once if needed). */
+    /** Finds Electron: the same copy LanHub uses for its other windows (downloaded once if needed). */
     private readonly findElectron: () => Promise<string | undefined>,
     private readonly log: CardLog,
     private readonly handlers: CardHandlers = {},
   ) {}
 
-  /** `hidden`: sound only, the card window stays out of sight (LAN Chess cmd terminal). */
+  /** `hidden`: sound only, the card window stays out of sight (LanHub cmd terminal). */
   async play(pageUrl: string, hidden = false) {
     if (this.proc) {
       this.proc.send({ type: 'play', url: pageUrl, hidden });
@@ -185,7 +185,7 @@ export class FloatingCard {
     proc.stderr?.on('data', (d) => this.log.append(String(d)));
     proc.on('error', (err) => {
       this.log.appendLine(`[ext] failed to start player: ${err.message}`);
-      this.handlers.onError?.(`LAN Chess Media: could not open the player (${err.message})`);
+      this.handlers.onError?.(`LanHub Media: could not open the player (${err.message})`);
     });
     proc.on('exit', (code) => {
       this.log.appendLine(`[ext] player exited (${code})`);

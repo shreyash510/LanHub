@@ -72,7 +72,7 @@ const COMMANDS = [
   ['/volume', '[0-100]', 'how loud a sound room plays'],
   ['/notes', '', 'move the chat to a notes.txt tab (/cmd comes back)'],
   ['/show', '', 'back to the normal chat panel'],
-  ['/exit', '', 'close LAN Chess here (in a terminal outside VS Code)'],
+  ['/exit', '', 'close LanHub here (in a terminal outside VS Code)'],
   ['/cls', '', 'clear the screen'],
   ['/help', '', 'all commands'],
 ] as const;
@@ -104,7 +104,7 @@ export interface TermHooks {
   show?: (key?: string) => void;
   /** /notes: move the chat to the notes.txt tab (VS Code only). */
   toNotes?: (key?: string) => void;
-  /** /exit (or Ctrl+C on an empty line): a terminal outside VS Code closes LAN Chess. */
+  /** /exit (or Ctrl+C on an empty line): a terminal outside VS Code closes LanHub. */
   exit?: () => void;
   /** Clear the screen before the "Microsoft Windows" lines (a real terminal, so it looks like a new cmd). */
   clearFirst?: boolean;
@@ -209,7 +209,7 @@ export class TermCore {
   /** The numbered list of chats: people and groups, newest first. */
   private chatList(): string[] {
     const list = this.chat.chats();
-    if (!list.length) return ['  no chats yet. People show up here when they open LAN Chess on the same network.'];
+    if (!list.length) return ['  no chats yet. People show up here when they open LanHub on the same network.'];
     return list.map((c, i) => {
       const what = c.kind === 'group' ? `group, ${c.members?.length ?? 0} people` : c.online ? 'online' : 'offline';
       return `  ${String(i + 1).padStart(2)}. ${fit(clean(c.title), 24)} ${fit(what, 18)}${c.unread ? `${c.unread} new` : ''}${c.key === this.key ? '  <- here' : ''}`;
@@ -337,7 +337,7 @@ export class TermCore {
           this.redraw();
         }
       } else if (ch === '\x03') {
-        // Outside VS Code, Ctrl+C on an empty line closes LAN Chess (like leaving a program).
+        // Outside VS Code, Ctrl+C on an empty line closes LanHub (like leaving a program).
         if (!this.buf && this.hooks.exit) return this.hooks.exit();
         this.buf = '';
         this.menuOn = false;
@@ -615,11 +615,11 @@ export class TermCore {
         return this.goTo(c);
       }
       case 'show':
-        if (!this.hooks.show) return this.print(['  only in VS Code. /exit closes LAN Chess here']);
+        if (!this.hooks.show) return this.print(['  only in VS Code. /exit closes LanHub here']);
         this.mode = 'chat';
         return this.hooks.show(this.key);
       case 'notes':
-        if (!this.hooks.toNotes) return this.print(['  only in VS Code. /exit closes LAN Chess here']);
+        if (!this.hooks.toNotes) return this.print(['  only in VS Code. /exit closes LanHub here']);
         this.mode = 'chat';
         return this.hooks.toNotes(this.key);
       case 'exit':

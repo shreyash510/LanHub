@@ -1,4 +1,4 @@
-// LAN Chess screen sharing: a viewer's window. Asks the sharer for the picture and shows it.
+// LanHub screen sharing: a viewer's window. Asks the sharer for the picture and shows it.
 // Remote control: "Ask for control" → the sharer clicks Allow → this window's mouse and keys
 // go to the sharer's screen, until either side stops it.
 'use strict';

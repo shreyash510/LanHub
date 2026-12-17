@@ -20,7 +20,7 @@ export interface ViewState {
   };
   /** `open`: the Zone screen is showing. `dot`: something new there. */
   zone: ZoneState & { open: boolean; dot: boolean };
-  /** Set when LAN Chess is locked: only the PIN screen shows. */
+  /** Set when LanHub is locked: only the PIN screen shows. */
   lock?: { waitMs: number };
   /** Sidebar only: the chat is open in its own window. */
   floating?: boolean;
@@ -69,7 +69,7 @@ type FromView =
   | { type: 'forgotPin' }
   | { type: 'windowCmd'; cmd: WindowCmd };
 
-/** What the panel may still ask for while LAN Chess is locked. */
+/** What the panel may still ask for while LanHub is locked. */
 const ALLOWED_WHILE_LOCKED = new Set(['ready', 'unlock', 'forgotPin', 'windowCmd']);
 
 export interface ChatViewDeps {
@@ -477,7 +477,7 @@ ${ZONE_CSS}</style>
   </div>
   <section id="floatNote" class="hidden">
     <div class="big">⧉</div>
-    <b>LAN Chess is open in its own window</b>
+    <b>LanHub is open in its own window</b>
     <div class="small muted">You can move it anywhere and make it see-through.</div>
     <button id="floatShow">Show window</button>
     <button id="floatDock" class="secondary">Bring back here</button>
@@ -487,7 +487,7 @@ ${ZONE_CSS}</style>
   <!-- Locked -->
   <section id="lockScreen" class="hidden">
     <div class="big">🔒</div>
-    <h2>LAN Chess is locked</h2>
+    <h2>LanHub is locked</h2>
     <div class="muted small">Type your 4-digit PIN</div>
     <input id="pinInput" type="password" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="PIN">
     <button id="unlockBtn">Unlock</button>
@@ -634,7 +634,7 @@ ${ZONE_HTML}
     if (others.length) { rows.appendChild(el('div', 'sect', 'People and groups')); others.forEach(addRow); }
     if (!all.length) {
       rows.appendChild(el('div', 'empty', q ? 'No chats found.' :
-        'Looking for people on your network… People show up here by themselves when they open VS Code with LAN Chess. ' +
+        'Looking for people on your network… People show up here by themselves when they open VS Code with LanHub. ' +
         'If nobody shows up, click ⌁ to add someone by IP address.'));
     }
     $('foot').textContent = 'You: ' + state.me.name + (state.myIps.length ? '  ·  IP ' + state.myIps.join(', ') : '');
@@ -874,7 +874,7 @@ ${ZONE_HTML}
   function renderNewGroup() {
     const pick = $('ngPick'); pick.textContent = '';
     const people = state.chats.filter((c) => c.kind === 'direct');
-    if (!people.length) pick.appendChild(el('div', 'empty', 'Nobody to add yet. People show up when they open LAN Chess on your network.'));
+    if (!people.length) pick.appendChild(el('div', 'empty', 'Nobody to add yet. People show up when they open LanHub on your network.'));
     for (const c of people) {
       const id = c.key.slice(2);
       const l = el('label');

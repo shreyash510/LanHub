@@ -12,31 +12,31 @@ import type { StreamControl } from './stream';
 import { TermCore } from './termCore';
 
 /**
- * The vschat command (cli.ts) in any cmd window. When LAN Chess is already running in VS Code, vschat
- * does not start a second LAN Chess: it connects to this one through a local pipe and VS Code runs
- * its cmd screen (TermCore). When VS Code is not running, vschat runs LAN Chess by itself.
+ * The lanhub command (cli.ts) in any cmd window. When LanHub is already running in VS Code, lanhub
+ * does not start a second LanHub: it connects to this one through a local pipe and VS Code runs
+ * its cmd screen (TermCore). When VS Code is not running, lanhub runs LanHub by itself.
  *
- * The pipe and a secret key are written to cli.json in LAN Chess's folder (only this Windows user can
+ * The pipe and a secret key are written to cli.json in LanHub's folder (only this Windows user can
  * read it), so other programs or users cannot connect. Messages on the pipe are JSON, one per line:
- *   vschat → VS Code: {t:'hello', key, cols, cwd} · {t:'in', d} (keys typed) · {t:'cols', n}
- *   VS Code → vschat: {t:'out', d} (text for the screen) · {t:'bye', text?}
+ *   lanhub → VS Code: {t:'hello', key, cols, cwd} · {t:'in', d} (keys typed) · {t:'cols', n}
+ *   VS Code → lanhub: {t:'out', d} (text for the screen) · {t:'bye', text?}
  */
 
 export const CLI_FILE = 'cli.json';
-/** The PIN, as a salted hash, for vschat when VS Code is not running (pinLock.ts). */
+/** The PIN, as a salted hash, for lanhub when VS Code is not running (pinLock.ts). */
 export const PIN_FILE = 'pin.json';
 
 export interface CliInfo {
   pipe: string;
   key: string;
   pid: number;
-  /** Where LAN Chess runs: in VS Code, or in a vschat window. */
-  kind?: 'vscode' | 'vschat';
-  /** The LAN Chess version that runs the screen (missing before 0.20.16). vschat warns when it is older than itself. */
+  /** Where LanHub runs: in VS Code, or in a lanhub window. */
+  kind?: 'vscode' | 'lanhub';
+  /** The LanHub version that runs the screen (missing before 0.20.16). lanhub warns when it is older than itself. */
   v?: string;
 }
 
-/** Who runs LAN Chess on this computer now (from cli.json), if it is still running. */
+/** Who runs LanHub on this computer now (from cli.json), if it is still running. */
 export function runningIn(dataDir: string): CliInfo['kind'] | undefined {
   try {
     const info = JSON.parse(fs.readFileSync(path.join(dataDir, CLI_FILE), 'utf8')) as CliInfo;
@@ -81,7 +81,7 @@ export const send = (socket: net.Socket, m: ToHost | ToCli) => {
   if (!socket.destroyed) socket.write(JSON.stringify(m) + '\n');
 };
 
-/** "LAN Chess is locked. PIN: ****": four digits, hidden. */
+/** "LanHub is locked. PIN: ****": four digits, hidden. */
 export class PinAsk {
   private buf = '';
   private busy = false;
@@ -94,7 +94,7 @@ export class PinAsk {
   ) {}
 
   start() {
-    this.write('LAN Chess is locked.\r\nPIN: ');
+    this.write('LanHub is locked.\r\nPIN: ');
   }
 
   input(data: string) {
@@ -140,7 +140,7 @@ export interface TermHostHooks {
   sharing?: { start(ids: string[]): Promise<void>; stop(): void; allow(): void; watch(name: string): Promise<void>; list(): { id: string; name: string; title: string }[] };
   isLocked: () => boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
-  /** A vschat window came or went. */
+  /** A lanhub window came or went. */
   changed: () => void;
 }
 
@@ -150,7 +150,7 @@ interface Client {
   pin?: PinAsk;
 }
 
-/** VS Code's side: runs a cmd screen for every vschat window that connects. */
+/** VS Code's side: runs a cmd screen for every lanhub window that connects. */
 export class TermHost {
   private server?: net.Server;
   private readonly clients = new Set<Client>();
@@ -163,7 +163,7 @@ export class TermHost {
     private readonly hooks: TermHostHooks
   ) {}
 
-  /** How many vschat windows are open. */
+  /** How many lanhub windows are open. */
   get count() {
     let n = 0;
     for (const c of this.clients) if (c.core) n++;
@@ -176,7 +176,7 @@ export class TermHost {
     this.pipe = os.platform() === 'win32' ? `\\\\.\\pipe\\lanchess-${id}` : path.join(os.tmpdir(), `lanchess-${id}.sock`);
     return new Promise((resolve) => {
       const server = net.createServer((s) => this.attach(s));
-      server.once('error', () => resolve()); // no vschat then; the rest works
+      server.once('error', () => resolve()); // no lanhub then; the rest works
       server.listen(this.pipe, () => {
         this.server = server;
         try {
@@ -184,7 +184,7 @@ export class TermHost {
           const info: CliInfo = { pipe: this.pipe, key: this.key, pid: process.pid, kind, v: this.chat.version };
           fs.writeFileSync(path.join(this.dataDir, CLI_FILE), JSON.stringify(info), { mode: 0o600 });
         } catch {
-          // vschat will then start LAN Chess by itself, find the port taken, and say so
+          // lanhub will then start LanHub by itself, find the port taken, and say so
         }
         resolve();
       });
@@ -192,7 +192,7 @@ export class TermHost {
   }
 
   stop() {
-    this.closeAll('LAN Chess in VS Code was closed.');
+    this.closeAll('LanHub in VS Code was closed.');
     this.server?.close();
     this.server = undefined;
     try {
@@ -204,12 +204,12 @@ export class TermHost {
     }
   }
 
-  /** Close every vschat window (for example: LAN Chess locked). */
+  /** Close every lanhub window (for example: LanHub locked). */
   closeAll(text?: string) {
     for (const c of [...this.clients]) this.bye(c, text);
   }
 
-  /** A short line for every vschat window (like "X opened a sound room"). */
+  /** A short line for every lanhub window (like "X opened a sound room"). */
   notice(text: string) {
     for (const c of this.clients) c.core?.notice(text);
   }

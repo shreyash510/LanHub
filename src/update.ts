@@ -26,7 +26,7 @@ export function compareVersions(a: string, b: string): number {
 
 export const isVersion = (v: unknown): v is string => typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v);
 
-/** True if this file really is LAN Chess `version`, signed by the developer. */
+/** True if this file really is LanHub `version`, signed by the developer. */
 export function verifyUpdate(data: Buffer, info: UpdateInfo, publicKey = UPDATE_PUBLIC_KEY): boolean {
   if (!isVersion(info.version) || typeof info.sig !== 'string') return false;
   try {

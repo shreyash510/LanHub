@@ -1,4 +1,4 @@
-// LAN Chess screen sharing: one small Electron app, started by the extension (src/share.ts).
+// LanHub screen sharing: one small Electron app, started by the extension (src/share.ts).
 //   main.js send            → the sharer: pick a screen or window, then a small "Sharing — Stop" bar
 //   main.js view <title>    → a viewer: shows someone's screen
 //   main.js stream          → Streaming: a hidden window that sends this computer's sound to listeners
@@ -43,7 +43,7 @@ function create() {
       height: 200,
       show: false,
       skipTaskbar: true,
-      title: 'LAN Chess · Streaming',
+      title: 'LanHub · Streaming',
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
     });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -57,8 +57,8 @@ function create() {
   }
   const opts =
     role === 'send'
-      ? { width: 600, height: 470, title: 'LAN Chess · Share your screen', alwaysOnTop: true }
-      : { width: 1000, height: 620, title: (title ? title + ' · ' : '') + 'LAN Chess', backgroundColor: '#000000' };
+      ? { width: 600, height: 470, title: 'LanHub · Share your screen', alwaysOnTop: true }
+      : { width: 1000, height: 620, title: (title ? title + ' · ' : '') + 'LanHub', backgroundColor: '#000000' };
   win = new BrowserWindow({
     ...opts,
     minWidth: 320,
@@ -83,7 +83,7 @@ function create() {
 ipcMain.handle('sources', async () => {
   const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
   return list
-    .filter((s) => !s.name.startsWith('LAN Chess ·'))
+    .filter((s) => !s.name.startsWith('LanHub ·'))
     .map((s) => ({ id: s.id, name: s.name, screen: s.id.startsWith('screen:'), thumb: s.thumbnail.isEmpty() ? '' : s.thumbnail.toDataURL(), displayId: s.display_id || '' }));
 });
 

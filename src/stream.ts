@@ -35,7 +35,7 @@ export interface StreamControl {
   setVolume(v: number): Promise<void>;
 }
 
-/** What Streaming needs from where it runs (VS Code, or the vschat command). */
+/** What Streaming needs from where it runs (VS Code, or the lanhub command). */
 export interface StreamHooks {
   /** Electron (the hidden windows that take and play the sound). */
   findElectron: () => Promise<string | undefined>;
@@ -58,8 +58,8 @@ const ROOM_GONE_MS = 15_000;
  * Streaming: open a "sound room" like a game room. Everyone on the network sees it
  * and can listen to the sound of the owner's computer. Only sound, never the screen.
  * The sound goes straight from the owner's hidden window to each listener's hidden
- * window (WebRTC on the local network); LAN Chess carries only the short setup messages.
- * No VS Code in here, so the vschat command can stream too.
+ * window (WebRTC on the local network); LanHub carries only the short setup messages.
+ * No VS Code in here, so the lanhub command can stream too.
  */
 export class Streaming implements StreamControl {
   private host?: ChildProcess;
@@ -311,7 +311,7 @@ export class Streaming implements StreamControl {
     delete env.ELECTRON_RUN_AS_NODE;
     const main = path.join(this.extensionPath, 'media', 'share', 'main.js');
     const proc = spawn(exe, [main, ...args], { env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-    proc.on('error', (e) => this.hooks.say(`LAN Chess Streaming could not start (${e.message}).`, 'error'));
+    proc.on('error', (e) => this.hooks.say(`LanHub Streaming could not start (${e.message}).`, 'error'));
     return proc;
   }
 

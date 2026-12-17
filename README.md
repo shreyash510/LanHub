@@ -1,14 +1,17 @@
-# LAN Chess (VS Code extension)
+# LanHub
 
-Chat with people and groups on the same Wi-Fi or office network, right inside VS Code, like WhatsApp.
+Your office on the local network, in one place: **chat and groups**, games in the **Zone**, **Media**, **screen sharing**,
+and more to come. Inside VS Code, or in any cmd window: type `lanhub` (the old name `vschat` works too).
+
+Chat with people and groups on the same Wi-Fi or office network, like WhatsApp.
 No server, no sign-up, no IP or code needed. Play games in the **Zone**, show your screen live with **Sharing**,
 and watch videos in a small floating window with **Media**.
 
 ## Getting started
 
 1. Install the extension (see [Install](#install)) and reload VS Code.
-2. Click the **LAN Chess** icon on the left bar.
-3. Everyone on the same network who has LAN Chess open shows up in your list **by themselves**.
+2. Click the **LanHub** icon on the left bar.
+3. Everyone on the same network who has LanHub open shows up in your list **by themselves**.
 4. Click a person to chat. Click **←** to go back to the list.
 
 The sidebar has five sections: **Chat** (your chats and groups), **People** (who is on the network),
@@ -16,7 +19,7 @@ The sidebar has five sections: **Chat** (your chats and groups), **People** (who
 
 Don't want others to see the chat list? Click **👁 Hide** (or **Ctrl+Alt+H**): the chat moves into a terminal named
 **cmd**, where you can also search YouTube and listen. See [Hide](#hide-the-chat-as-a-cmd-terminal).
-Or type **`vschat`** in any cmd window, also with VS Code closed. See [vschat](#vschat-the-chat-in-any-cmd-window).
+Or type **`lanhub`** in any cmd window, also with VS Code closed. See [lanhub](#lanhub-the-chat-in-any-cmd-window).
 
 The first time, Windows may ask about the firewall: allow **Private networks**, or others cannot find you.
 
@@ -105,7 +108,7 @@ Click **Zone** (before **＋ Group**). The Zone always opens on **games and room
 
 ## Sharing (show your screen live)
 
-The **Sharing** section in the LAN Chess sidebar (below Chat, People and Zone) lets you show your screen to people on
+The **Sharing** section in the LanHub sidebar (below Chat, People and Zone) lets you show your screen to people on
 the same network, live.
 
 - **Start:** click **Share my screen…**, tick who can watch (people or whole groups), then pick your **whole screen** or
@@ -114,7 +117,7 @@ the same network, live.
 - **Ask to see someone's screen:** click **Ask to see someone's screen…** in **Sharing** (or the 🖥 button next to an
   online person in **People**). They get "**X wants to see your screen** — Share my screen / No". If they say yes, they
   pick a screen and it opens on your side by itself; if they say no, you are told. Then you can **Ask for control** too.
-  (While their LAN Chess is locked, the answer is no.)
+  (While their LanHub is locked, the answer is no.)
 - **Watching:** when someone shares with you, a note pops up with **Watch**, and they show under **Shared with you**.
   Click to open their screen in its own window. **Double-click** it for full screen.
 - **While sharing:** the sidebar shows how many people are watching (hover to see who). Click **Stop sharing**
@@ -142,7 +145,7 @@ the same network, live.
 
 ## Media (videos in a floating card, YouTube, a small browser)
 
-The **Media** section (the same features as the vscode-media extension, now inside LAN Chess):
+The **Media** section (the same features as the vscode-media extension, now inside LanHub):
 
 - **Play a video:** paste a YouTube link and click **▶ Play in floating card** (or the ▶ at the top of the section).
   The video plays in a small window in the bottom-right corner that stays on top; drag it anywhere.
@@ -164,7 +167,7 @@ The **Media** section (the same features as the vscode-media extension, now insi
 - **Ads:** when YouTube shows a **Skip Ad** button, it is pressed by itself (setting `lanChess.media.autoSkipAds`, on by
   default), also when playing sound only. `/skip` in the cmd terminal does it by hand. Ads without a Skip button still play: blocking them would break YouTube's
   rules. For no ads at all, sign in with YouTube Premium in the YouTube window.
-- **PIN lock:** LAN Chess's PIN covers Media too. 🔒 closes the video windows; auto-lock only hides them and the
+- **PIN lock:** LanHub's PIN covers Media too. 🔒 closes the video windows; auto-lock only hides them and the
   sound goes on. Recent and Saved are hidden while locked.
   **Forgot PIN?** also forgets Recent and Saved.
 - Uses the same Electron as the separate window. Only on your computer: nothing is shared with others
@@ -185,9 +188,9 @@ Open a room like a game room, and everyone on the network can listen to the soun
 - The sound goes straight from the room owner's computer to each listener (local network only),
   about 0.2 Mbit/s per listener. The 🔒 lock stops your listening; your own room stays open.
 - Needs Windows on the room owner's computer (to take the computer's sound). Everyone needs 0.19.0 or newer.
-- **From the cmd screen** (Hide or vschat): `/stream` shows the rooms, `/stream start lofi` opens yours, `/listen 1`
+- **From the cmd screen** (Hide or lanhub): `/stream` shows the rooms, `/stream start lofi` opens yours, `/listen 1`
   listens, `/leave`, `/volume 60`, `/stream stop`. When someone opens a room, a line says so there (no pop-up).
-  This works in vschat also with VS Code closed (0.20.3 or newer).
+  This works in lanhub also with VS Code closed (0.20.3 or newer).
 
 ## Hide (the chat as a cmd terminal)
 
@@ -264,35 +267,35 @@ C:projects>_            ← type here and press Enter to send
 
 - Played from the terminal, videos are **sound only**. Played from the **Media** section, the card shows as usual.
 - YouTube search reads YouTube's normal search page (no account or key). If YouTube changes that page, search may
-  find nothing until LAN Chess is updated; `/play <link>` keeps working.
+  find nothing until LanHub is updated; `/play <link>` keeps working.
 - It is not a real command prompt: `dir` and other commands do nothing (anything without `/` is sent as a message).
 - Settings: `lanChess.hide.terminalName` (default `cmd`, e.g. `powershell`).
-- In VS Code `/exit` is not shown; in [vschat](#vschat-the-chat-in-any-cmd-window) `/show` and `/notes` are not shown.
+- In VS Code `/exit` is not shown; in [lanhub](#lanhub-the-chat-in-any-cmd-window) `/show` and `/notes` are not shown.
 - **Prefer a text file look?** Set `lanChess.hide.style` to `tab`: the chat then opens as an editor tab that looks
   like `notes.txt` (name: `lanChess.hide.title`), with `/chats`, `/open`, `/show` and `/help`.
-- Locking LAN Chess closes it.
+- Locking LanHub closes it.
 
-## vschat (the chat in any cmd window)
+## lanhub (the chat in any cmd window)
 
-Open any **cmd** (or PowerShell) window and type **`vschat`**. The same screen as [Hide](#hide-the-chat-as-a-cmd-terminal)
+Open any **cmd** (or PowerShell) window and type **`lanhub`**. The same screen as [Hide](#hide-the-chat-as-a-cmd-terminal)
 opens right there: your chats, and all the `/` commands (`/youtube`, `/play 2`, `/pause`, `/next`, `/skip`, `/chat`,
 `/open`, `/media` …). Music plays sound only. **`/exit`** (or **Ctrl+C** on an empty line) closes it and gives you
 your normal cmd back.
 
-- **VS Code open:** vschat joins the LAN Chess that runs in VS Code. Same chats, same player, nothing runs twice.
-  No pop-ups in VS Code while a vschat window is open.
-- **VS Code closed:** vschat runs LAN Chess by itself, with your same chats, name and PIN. People see you online.
-  Open more vschat windows and they join the first one. When the first one closes, the others close too.
-  (Start VS Code after that one is closed, or VS Code says "LAN Chess is running in a vschat window".)
-- **PIN lock:** if you set a PIN, vschat asks for it (`PIN: ****`). Locking LAN Chess in VS Code closes vschat windows.
-- **Recent and Saved** videos are the same in VS Code and in vschat.
-- **Setup:** with VS Code, the first start makes `vschat` and adds it to your PATH. Without VS Code, install the
+- **VS Code open:** lanhub joins the LanHub that runs in VS Code. Same chats, same player, nothing runs twice.
+  No pop-ups in VS Code while a lanhub window is open.
+- **VS Code closed:** lanhub runs LanHub by itself, with your same chats, name and PIN. People see you online.
+  Open more lanhub windows and they join the first one. When the first one closes, the others close too.
+  (Start VS Code after that one is closed, or VS Code says "LanHub is running in a lanhub window".)
+- **PIN lock:** if you set a PIN, lanhub asks for it (`PIN: ****`). Locking LanHub in VS Code closes lanhub windows.
+- **Recent and Saved** videos are the same in VS Code and in lanhub.
+- **Setup:** with VS Code, the first start makes `lanhub` and adds it to your PATH. Without VS Code, install the
   one-file setup below. **Open a new cmd window** after setup.
-- A vschat window starts like a normal cmd window: only the prompt, no chat and no history. Type `/chat` to choose a
+- A lanhub window starts like a normal cmd window: only the prompt, no chat and no history. Type `/chat` to choose a
   chat, `/media` or `/youtube` for media, `/help` for everything.
-- If VS Code (or another vschat window) runs an **older** LAN Chess, vschat does not join it (the old one would draw its
-  old screen). It says so and stops: install the new `.vsix` and Reload Window (or close VS Code), then type vschat again.
-- Turn it off with the setting `lanChess.vschat`. It is only for Windows.
+- If VS Code (or another lanhub window) runs an **older** LanHub, lanhub does not join it (the old one would draw its
+  old screen). It says so and stops: install the new `.vsix` and Reload Window (or close VS Code), then type lanhub again.
+- Turn it off with the setting `lanChess.lanhub`. It is only for Windows.
 - Streaming works here too: `/stream`, `/stream start <name>`, `/listen 1`, `/leave`.
 - The Zone works with `/zone` and `/play chess|ttt|ludo|snake`; screen sharing works with `/share` and `/watch`.
 - `/name`, `/profile`, `/notify`, `/pin`, `/group`, `/reply`, `/edit`, `/del`, `/react`, `/send`, `/files` and `/get`
@@ -322,7 +325,7 @@ move and resize anywhere; it stays on top of other windows and remembers where i
 ## Notifications and counts
 
 - **VS Code notification** for new messages when you are not looking at that chat, with **Reply** and **Open chat**.
-- **Counts** of new messages on the LAN Chess icon, in the status bar at the bottom, and (Windows) on the VS Code
+- **Counts** of new messages on the LanHub icon, in the status bar at the bottom, and (Windows) on the VS Code
   icon in the **taskbar**, which also **flashes** when a message comes in while VS Code is in the background.
 - **Screen sharing:** a notification "X is sharing their screen with you" with **Watch**, and a count on the
   **Sharing** section of how many screens are shared with you.
@@ -339,10 +342,10 @@ The **⚙** at the top of the panel:
 - **Notifications**: when to show them.
 - **PIN lock** (see below).
 - **Add a person by IP address**: for networks where people do not show up by themselves.
-  They must have LAN Chess open.
+  They must have LanHub open.
 - **Delete all chats**: removes all messages of all chats from your computer (people and groups stay).
 - **Check for updates** (see below).
-- **All LAN Chess settings**.
+- **All LanHub settings**.
 
 **In a chat**, the **⋮** at the top: **Clear chat** (delete all its messages, on your computer only), and in
 groups also **Add people**, **Members**, **Leave group**.
@@ -351,12 +354,12 @@ groups also **Add people**, **Members**, **Leave group**.
 
 Off until you turn it on: **⚙ → PIN lock → Set PIN** (4 digits, typed twice).
 
-- LAN Chess then locks **when VS Code starts**, when you click **🔒** at the top of the panel, and after
+- LanHub then locks **when VS Code starts**, when you click **🔒** at the top of the panel, and after
   **5 minutes away** from VS Code (setting `lanChess.autoLockMinutes`, 0 = never by itself). When it locks by
   itself, Media's video windows are only hidden and the sound goes on; they come back when you unlock. The 🔒 button
   closes them.
 - When locked, the panel shows only the PIN screen and the People, Zone and Sharing lists are hidden. Notifications say only
-  "New message in LAN Chess", without name or text (and "Someone is sharing their screen" without the name).
+  "New message in LanHub", without name or text (and "Someone is sharing their screen" without the name).
   Messages still arrive and the counts still show. You must unlock before you can watch or share a screen.
 - Locking also closes the **Hide** terminal (or tab). The 🔒 button closes Media's video windows; auto-lock only hides
   them (the sound goes on).
@@ -369,29 +372,31 @@ Off until you turn it on: **⚙ → PIN lock → Set PIN** (4 digits, typed twic
 ## Updates from a colleague
 
 Every computer tells the others which version it has. When someone on the network has a newer version, you get
-"**vinay has a newer LAN Chess (x.y.z). Update now?**" → **Update** → **Reload now**. After updating, your
+"**vinay has a newer LanHub (x.y.z). Update now?**" → **Update** → **Reload now**. After updating, your
 computer shares the new version too, so it spreads through the office by itself.
 
-Each version is **signed** by the developer. LAN Chess checks the signature before installing, so nobody else on
+Each version is **signed** by the developer. LanHub checks the signature before installing, so nobody else on
 the network can push a fake update. You can also check by hand: **⚙ → Check for updates**.
 
 ## Good to know
 
 - **Same network:** all computers must be on the same network and use the same ports: `47800` for chatting and
   `47801` for finding people (setting `lanChess.port`).
-- **One window:** LAN Chess runs in one VS Code window at a time; other windows show a note.
-- **WSL / Remote-SSH windows:** LAN Chess still runs on your own computer, so people still find you.
+- **One window:** LanHub runs in one VS Code window at a time; other windows show a note.
+- **WSL / Remote-SSH windows:** LanHub still runs on your own computer, so people still find you.
 - **Where messages are kept:** only on each person's own computer, in
   `%APPDATA%\Code\User\globalStorage\turbosoft.vscode-chess\` (`store.json` for chats, `files` / `media`
   for shared files and images, `media.json` for Recent and Saved). It is a plain file, not encrypted.
 - **Screen sharing on the network:** the picture uses other ports picked by Windows each time. If watching does not
-  start, allow LAN Chess's window (Electron) on **Private networks** in the Windows firewall on the sharer's computer.
+  start, allow LanHub's window (Electron) on **Private networks** in the Windows firewall on the sharer's computer.
 - **Hide it:** **👁 Hide** (Ctrl+Alt+H) shows the chat as a cmd terminal instead of the sidebar. `Ctrl+B` hides the
-  sidebar; right-click the LAN Chess icon → **Hide** removes the icon. Messages, notifications and counts keep working.
+  sidebar; right-click the LanHub icon → **Hide** removes the icon. Messages, notifications and counts keep working.
 
 ## Install
 
-**First time on a computer:** send `dist/LanChess-Setup-<version>.cmd` (see below). Or, only the extension: copy `build/vscode-chess-<version>.vsix` to it. In VS Code: Extensions → **…** →
+LanHub was called **LAN Chess** before 0.21.0. Your chats, settings and updates carry on as they were.
+
+**First time on a computer:** send `dist/LanHub-Setup-<version>.cmd` (see below). Or, only the extension: copy `build/vscode-chess-<version>.vsix` to it. In VS Code: Extensions → **…** →
 **Install from VSIX**, then **Reload Window**. Or from a terminal:
 
 ```
@@ -400,33 +405,33 @@ code --install-extension vscode-chess-<version>.vsix --force
 
 After that, new versions come through **Updates from a colleague**.
 
-## Install with one file (vschat, and the VS Code extension too)
+## Install with one file (lanhub, and the VS Code extension too)
 
-**Easiest:** send `dist/LanChess-Setup-<version>.cmd`. Your friend **double-clicks** it (Windows may ask
+**Easiest:** send `dist/LanHub-Setup-<version>.cmd`. Your friend **double-clicks** it (Windows may ask
 "Do you want to run this file?" → **Run**). It shows each step with progress and waits at the end so you can read it.
 To remove: run it from a cmd window with `-Uninstall` (add `-RemoveData` to also delete chats).
 
-The same setup as a PowerShell file is `build/lanchess-setup-<version>.ps1` (made by the build, not needed to send). In PowerShell, run:
+The same setup as a PowerShell file is `build/lanhub-setup-<version>.ps1` (made by the build, not needed to send). In PowerShell, run:
 
 ```
-powershell -ExecutionPolicy Bypass -File .\lanchess-setup-<version>.ps1
+powershell -ExecutionPolicy Bypass -File .\lanhub-setup-<version>.ps1
 ```
 
-It installs for your Windows user, checks the embedded app and Electron download, and adds `vschat` to your user
-PATH. No administrator account is needed. Open a new cmd window and type `vschat`.
+It installs for your Windows user, checks the embedded app and Electron download, and adds `lanhub` to your user
+PATH. No administrator account is needed. Open a new cmd window and type `lanhub`.
 
-**VS Code:** if VS Code is installed, the same file also installs the LAN Chess **extension** in it (the `.vsix` is
-inside the setup). If VS Code is open, Reload Window after. No VS Code: only vschat is installed; run the setup again
+**VS Code:** if VS Code is installed, the same file also installs the LanHub **extension** in it (the `.vsix` is
+inside the setup). If VS Code is open, Reload Window after. No VS Code: only lanhub is installed; run the setup again
 after installing VS Code to add the extension. `-NoVSCode` skips the extension. `-Uninstall` removes it from VS Code too.
 
-With VS Code, LAN Chess always uses the VS Code global storage folder, so vschat and the extension share the same
+With VS Code, LanHub always uses the VS Code global storage folder, so lanhub and the extension share the same
 chats, name and PIN. Without VS Code it keeps them in `%APPDATA%\LanChess`. If Windows asks about the firewall, allow Private networks so people on your
 LAN can find you. The setup can print an administrator command to add the optional Private network firewall rule.
 
 Run the same file again to repair or upgrade. To remove the app and keep chats, run:
 
 ```
-powershell -ExecutionPolicy Bypass -File .\lanchess-setup-<version>.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File .\lanhub-setup-<version>.ps1 -Uninstall
 ```
 
 Add `-RemoveData` only if you also want to remove chats and settings.
@@ -435,7 +440,7 @@ Add `-RemoveData` only if you also want to remove chats and settings.
 
 - `npm test`: builds and runs the tests in `src/test/`.
 - `npm run package`: the whole build. Change `version` in `package.json` first. `dist/` then holds only the one file to send,
-  `LanChess-Setup-<version>.cmd`. The in-between files go to `build/` (the `.vsix` and the `.ps1`); both are **signed** and shared
+  `LanHub-Setup-<version>.cmd`. The in-between files go to `build/` (the `.vsix` and the `.ps1`); both are **signed** and shared
   from this computer as updates for colleagues (needs the signing key).
 - The signing key is `%USERPROFILE%\.lanchess\update-signing-key.pem`. **Keep it safe and never put it in the
   repo.** If it is lost, make a new key pair (and update `src/updateKey.ts`); everyone then installs one build by hand.
@@ -449,7 +454,7 @@ Add `-RemoveData` only if you also want to remove chats and settings.
 - `src/zone.ts`: a Zone room (seats, moves, draw, room chat). `src/zoneUi.ts`: its screen in the panel.
 - `src/chatView.ts`: the panel (chats list, chat, new group, menus, paste).
 - `src/share.ts` + `media/share/`: screen sharing (the sidebar list, and the Electron windows that send and show
-  the picture with WebRTC; LAN Chess only carries the short setup messages). Remote control goes over a WebRTC
+  the picture with WebRTC; LanHub only carries the short setup messages). Remote control goes over a WebRTC
   data channel; `media/share/input.ps1` does the mouse and keys with Windows' SendInput, and is started only
   after the sharer clicks Allow.
 - `src/media/` + `media/player/`: the Media section (from vscode-media): the sidebar page, Recent/Saved, a small
@@ -457,10 +462,10 @@ Add `-RemoveData` only if you also want to remove chats and settings.
 - `src/termCore.ts`: the cmd screen (chat lines, `/` commands, YouTube search and sound-only play from
   `src/media/ytSearch.ts`), with no VS Code inside. `src/hiddenTerm.ts` shows it as VS Code's Hide terminal.
   `src/hidden.ts`: the other Hide style, a plain text editor tab.
-- `src/cli.ts`: the `vschat` command. `src/termHost.ts`: the local pipe that lets vschat join a running LAN Chess
-  (key in `cli.json`; the PIN hash is copied to `pin.json`). `src/vschat.ts`: writes `~\.lanchess\bin\vschat.cmd`
+- `src/cli.ts`: the `lanhub` command. `src/termHost.ts`: the local pipe that lets lanhub join a running LanHub
+  (key in `cli.json`; the PIN hash is copied to `pin.json`). `src/lanhub.ts`: writes `~\.lanchess\bin\lanhub.cmd`
   (runs VS Code's Code.exe as Node) and adds it to the user PATH. `src/media/core.ts`: the player, Recent/Saved
-  (`media.json`) and Next, shared by Media and vschat.
+  (`media.json`) and Next, shared by Media and lanhub.
 - `src/peopleView.ts`: the People list (it also carries the new-message count on the icon).
 - `src/taskbar.ts` + `media/taskbar.ps1`: Windows taskbar count and flashing.
 - `src/update.ts` + `src/updateKey.ts`: checking and keeping signed updates.

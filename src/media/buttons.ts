@@ -20,7 +20,7 @@ export class MediaButtons {
       isLocked: () => boolean;
     }
   ) {
-    this.nextItem.name = 'LAN Chess: Next';
+    this.nextItem.name = 'LanHub: Next';
     this.nextItem.text = '$(chevron-right) Next';
     this.nextItem.tooltip = 'Next in the list';
     this.nextItem.command = 'lanChess.mediaNext';

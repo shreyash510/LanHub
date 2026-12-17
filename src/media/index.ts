@@ -10,18 +10,18 @@ import { SidebarProvider, StreamDeps } from './sidebar';
 
 export type { MediaText, NextResult };
 
-/** Recent and Saved: kept in this file in LAN Chess's folder, so the vschat command sees the same lists. */
+/** Recent and Saved: kept in this file in LanHub's folder, so the lanhub command sees the same lists. */
 export const MEDIA_FILE = 'media.json';
 
 /**
  * The Media section (brought over from vscode-media): play YouTube in a small
  * floating card, open youtube.com or a small browser in their own windows,
  * Recent and Saved videos, and appearance (transparency, darkness, on top).
- * The windows run in Electron (media/player/main.js). LAN Chess's PIN lock covers Media too.
+ * The windows run in Electron (media/player/main.js). LanHub's PIN lock covers Media too.
  */
 export interface Media {
   /**
-   * Call when LAN Chess locks or unlocks. Locked by the user (🔒): the video windows close.
+   * Call when LanHub locks or unlocks. Locked by the user (🔒): the video windows close.
    * Locked by itself (auto-lock): they are only hidden and the sound goes on; unlocking brings them back.
    */
   lockChanged(locked: boolean, by?: 'user' | 'auto'): void;
@@ -37,7 +37,7 @@ export function setupMedia(
   storageDir: string,
   hooks: { isLocked: () => boolean; openLock: () => void; stream?: StreamDeps }
 ): Media {
-  const log = vscode.window.createOutputChannel('LAN Chess Media');
+  const log = vscode.window.createOutputChannel('LanHub Media');
 
   // Recent and Saved used to be in VS Code's own storage: move them over once.
   const store = new FileState(path.join(storageDir, MEDIA_FILE));
@@ -83,7 +83,7 @@ export function setupMedia(
       const port = await server.start();
       await card.openHome(`http://127.0.0.1:${port}/card/youtube`);
     } catch (err) {
-      void vscode.window.showErrorMessage(`LAN Chess Media: could not open YouTube (${String(err)})`);
+      void vscode.window.showErrorMessage(`LanHub Media: could not open YouTube (${String(err)})`);
     }
   };
   const openBrowser = async () => {
@@ -101,7 +101,7 @@ export function setupMedia(
     });
     if (!url) return;
     const error = await core.playPicked(url);
-    if (error) void vscode.window.showErrorMessage(`LAN Chess Media: ${error}`);
+    if (error) void vscode.window.showErrorMessage(`LanHub Media: ${error}`);
   };
 
   card.applySettings(readSettings());

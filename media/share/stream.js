@@ -1,4 +1,4 @@
-// LAN Chess Streaming: the room owner's hidden window.
+// LanHub Streaming: the room owner's hidden window.
 // Takes the sound of the whole computer (no picture) and answers each listener's offer with it.
 // The sound goes straight from here to each listener (WebRTC, on the local network).
 'use strict';

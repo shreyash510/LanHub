@@ -1,4 +1,4 @@
-// LAN Chess: the separate chat window (Electron main process).
+// LanHub: the separate chat window (Electron main process).
 //
 // Started by the extension (src/chatWindow.ts). Talks to it over Node's IPC channel:
 //   from the extension: { type: 'open', htmlFile, bounds, opacity, onTop, bg } · { type: 'post', msg }
@@ -48,7 +48,7 @@ function open(o) {
     y: b.y,
     minWidth: 300,
     minHeight: 360,
-    title: 'LAN Chess',
+    title: 'LanHub',
     autoHideMenuBar: true,
     backgroundColor: o.bg || '#181818',
     show: false,
