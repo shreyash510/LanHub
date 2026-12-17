@@ -4,8 +4,8 @@ import * as path from 'path';
 import { UPDATE_PUBLIC_KEY } from './updateKey';
 
 /**
- * Updates shared between colleagues: the checks and the local copy.
- * A shared update is a .vsix plus a signature over "version\nsha256(file)".
+ * Updates shared between colleagues: signed VSIX and standalone setup assets.
+ * Both use a signature over "version\nsha256(file)".
  */
 
 export interface UpdateInfo {
@@ -43,6 +43,11 @@ export function updatePaths(dataDir: string) {
   return { dir, file: path.join(dir, 'update.vsix'), info: path.join(dir, 'update.json') };
 }
 
+export function setupUpdatePaths(dataDir: string) {
+  const dir = path.join(dataDir, 'update');
+  return { dir, file: path.join(dir, 'setup.ps1'), info: path.join(dir, 'setup.json') };
+}
+
 /** Read and check the update this computer has, if any. */
 export function loadSharedUpdate(dataDir: string): (UpdateInfo & { file: string }) | undefined {
   const p = updatePaths(dataDir);
@@ -58,6 +63,22 @@ export function loadSharedUpdate(dataDir: string): (UpdateInfo & { file: string 
 /** Keep a checked update so this computer shares it too. */
 export function saveSharedUpdate(dataDir: string, data: Buffer, info: UpdateInfo) {
   const p = updatePaths(dataDir);
+  fs.mkdirSync(p.dir, { recursive: true });
+  fs.writeFileSync(p.file, data);
+  fs.writeFileSync(p.info, JSON.stringify({ version: info.version, sig: info.sig }));
+}
+
+export function loadSharedSetupUpdate(dataDir: string): (UpdateInfo & { file: string }) | undefined {
+  const p = setupUpdatePaths(dataDir);
+  try {
+    const info = JSON.parse(fs.readFileSync(p.info, 'utf8')) as UpdateInfo;
+    if (verifyUpdate(fs.readFileSync(p.file), info)) return { ...info, file: p.file };
+  } catch { /* absent or invalid */ }
+  return undefined;
+}
+
+export function saveSharedSetupUpdate(dataDir: string, data: Buffer, info: UpdateInfo) {
+  const p = setupUpdatePaths(dataDir);
   fs.mkdirSync(p.dir, { recursive: true });
   fs.writeFileSync(p.file, data);
   fs.writeFileSync(p.info, JSON.stringify({ version: info.version, sig: info.sig }));

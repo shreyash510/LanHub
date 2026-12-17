@@ -3,7 +3,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import * as tty from 'tty';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { ensureElectron } from './electronRuntime';
 import { FileState } from './fileState';
 import { createMediaCore } from './media/core';
@@ -11,7 +11,7 @@ import { ChatNode, cleanName, DEFAULT_PORT } from './node';
 import { PIN_KEY, PinLock, SecretStore } from './pinLock';
 import { Streaming } from './stream';
 import { CliSharing } from './cliSharing';
-import { compareVersions, loadSharedUpdate } from './update';
+import { compareVersions, loadSharedSetupUpdate, loadSharedUpdate, saveSharedSetupUpdate, verifyUpdate } from './update';
 import { TermCore } from './termCore';
 import { CLI_FILE, CliInfo, PIN_FILE, PinAsk, readLines, send, TermHost, ToCli } from './termHost';
 
@@ -178,6 +178,9 @@ async function standalone(dataDir: string, port: number) {
   // Colleagues get updates from this computer also while only vschat runs (the same signed copy VS Code shares).
   const shared = loadSharedUpdate(dataDir);
   if (shared && compareVersions(shared.version, version) >= 0) chat.setShare(shared);
+  const vscodeStore = path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Code', 'User', 'globalStorage', 'turbosoft.vscode-chess');
+  const setupShared = loadSharedSetupUpdate(dataDir) ?? loadSharedSetupUpdate(vscodeStore);
+  if (setupShared && compareVersions(setupShared.version, version) >= 0) chat.setSetupShare(setupShared);
 
   const cliState = new FileState(path.join(dataDir, 'cli-state.json'));
   const lock = new PinLock(pinSecrets(dataDir), cliState);
@@ -185,6 +188,28 @@ async function standalone(dataDir: string, port: number) {
 
   let core: TermCore | undefined;
   let host: TermHost;
+  const updateFromColleague = async () => {
+    const offer = chat.setupUpdateOffers()[0];
+    if (!offer) return `no newer signed setup is available (you have ${version}).`;
+    const tmp = path.join(dataDir, `setup-update-${Date.now()}.ps1`);
+    try {
+      const meta = await chat.fetchSetupUpdate(offer.id, tmp, (done, total) => core?.notice(`downloading setup: ${Math.floor(done * 100 / Math.max(1, total))}%`));
+      const bytes = await fs.promises.readFile(tmp);
+      if (!verifyUpdate(bytes, meta) || compareVersions(meta.version, version) <= 0 || meta.version !== offer.version) throw new Error('signature or version check failed');
+      saveSharedSetupUpdate(dataDir, bytes, meta);
+      const saved = loadSharedSetupUpdate(dataDir);
+      if (saved) chat.setSetupShare(saved);
+      stdin.setRawMode?.(false);
+      const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', tmp], { stdio: 'inherit', windowsHide: false });
+      const code = await new Promise<number>((resolve, reject) => { child.once('error', reject); child.once('exit', (n) => resolve(n ?? 1)); });
+      rawOn();
+      if (code !== 0) throw new Error(`setup exited with code ${code}`);
+      return `LAN Chess ${meta.version} installed. Open a new cmd window and type vschat.`;
+    } finally {
+      stdin.setRawMode?.(true);
+      await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
+    }
+  };
   let electronNote = 0;
   /** Electron for the player and for Streaming: the same copy as in VS Code (downloaded once if needed). */
   const findElectron = async () => {
@@ -277,6 +302,14 @@ async function standalone(dataDir: string, port: number) {
     }, 60);
   };
   chat.on('changed', update);
+  const mentionedUpdates = new Set<string>();
+  chat.on('changed', () => {
+    const offer = chat.setupUpdateOffers()[0];
+    if (offer && !mentionedUpdates.has(offer.version)) {
+      mentionedUpdates.add(offer.version);
+      core?.notice(`LAN Chess ${offer.version} is available from ${offer.name}. Type /update to verify and install.`);
+    }
+  });
 
   const begin = () => {
     core = new TermCore(chat, () => media.text, {
@@ -294,6 +327,7 @@ async function standalone(dataDir: string, port: number) {
       },
       notify: async (on) => { await cliState.update('cli.notify', on); },
       getFile: (file, open) => getFile(chat, dataDir, file, open),
+      update: updateFromColleague,
     });
     core.setColumns(stdout.columns || 80);
     stdout.on('resize', () => core?.setColumns(stdout.columns || 80));

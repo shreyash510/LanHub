@@ -57,6 +57,7 @@ const COMMANDS = [
   ['/move', '<square|1-9|piece>', 'make a game move'],
   ['/share', 'start|stop|allow', 'share a screen with selected people'],
   ['/watch', '<name>', 'open a screen shared with you'],
+  ['/update', '', 'get a signed standalone update from a colleague'],
   ['/up', '/down', 'turn your Snake'],
   ['/left', '/right', 'turn your Snake'],
   ['/chats', '', 'list chats, then type a number'],
@@ -113,6 +114,7 @@ export interface TermHooks {
   notify?: (on: boolean) => Promise<void>;
   getFile?: (file: FileRef, open: boolean) => Promise<string>;
   sharing?: { start(ids: string[]): Promise<void>; stop(): void; allow(): void; watch(name: string): Promise<void>; list(): { id: string; name: string; title: string }[] };
+  update?: () => Promise<string>;
 }
 
 /**
@@ -538,6 +540,10 @@ export class TermCore {
         if (!arg) return this.print(['  /watch <name>']);
         try { await this.hooks.sharing?.watch(arg); return this.print([`  opening ${clean(arg)}'s screen`]); }
         catch (e) { return this.print([`  ${(e as Error).message}`]); }
+      case 'update':
+        if (!this.hooks.update) return this.print(['  standalone updates are unavailable here.']);
+        try { return this.print([`  ${await this.hooks.update()}`]); }
+        catch (e) { return this.print([`  update failed: ${(e as Error).message}`]); }
       case 'roll':
         return this.zoneAction({ a: 'roll' });
       case 'move':

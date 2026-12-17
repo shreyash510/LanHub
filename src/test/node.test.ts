@@ -465,11 +465,19 @@ test('update from a colleague: offered, fetched, and only signed builds pass the
   const hash = createHash('sha256').update(vsix).digest('hex');
   const sig = sign(null, Buffer.from(`0.9.0\n${hash}`), privateKey).toString('base64');
   a.setShare({ file, version: '0.9.0', sig });
+  const setup = Buffer.from('# signed setup payload\r\n'.repeat(20));
+  const setupFile = path.join(aDir, 'setup.ps1');
+  fs.writeFileSync(setupFile, setup);
+  const setupHash = createHash('sha256').update(setup).digest('hex');
+  const setupSig = sign(null, Buffer.from(`0.9.0\n${setupHash}`), privateKey).toString('base64');
+  a.setSetupShare({ file: setupFile, version: '0.9.0', sig: setupSig });
 
   await b.addByAddress('127.0.0.1', a.port);
   await until(() => b.updateOffers().length === 1, 'offer');
   assert.deepEqual(b.updateOffers()[0], { id: a.me.id, name: 'Asha', version: '0.9.0' });
   assert.equal(a.updateOffers().length, 0); // nothing newer for Asha
+  await until(() => b.setupUpdateOffers().length === 1, 'setup update offer');
+  assert.deepEqual(b.setupUpdateOffers()[0], { id: a.me.id, name: 'Asha', version: '0.9.0' });
 
   const dest = path.join(tmp, 'got.vsix');
   const info = await b.fetchUpdate(a.me.id, dest);
@@ -477,6 +485,12 @@ test('update from a colleague: offered, fetched, and only signed builds pass the
   assert.ok(got.equals(vsix));
   assert.equal(info.version, '0.9.0');
   assert.equal(verifyUpdate(got, info, pub), true);
+
+  const setupDest = path.join(tmp, 'got-setup.ps1');
+  const setupInfo = await b.fetchSetupUpdate(a.me.id, setupDest);
+  const gotSetup = fs.readFileSync(setupDest);
+  assert.ok(gotSetup.equals(setup));
+  assert.equal(verifyUpdate(gotSetup, setupInfo, pub), true);
 
   // Changed file, wrong version, or another key: refused.
   const bad = Buffer.from(got); bad[10] ^= 1;

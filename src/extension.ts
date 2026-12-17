@@ -16,7 +16,7 @@ import { HiddenTerminal } from './hiddenTerm';
 import { isValidPin, PIN_KEY, PinLock, SecretStore } from './pinLock';
 import { PIN_FILE, runningIn, TermHost } from './termHost';
 import { installVschat } from './vschat';
-import { compareVersions, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
+import { compareVersions, loadSharedSetupUpdate, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
 const NAME_KEY = 'lanChess.name';
 
@@ -1058,6 +1058,8 @@ export async function activate(context: vscode.ExtensionContext) {
   // Share the update this computer has (a signed copy), if it is not older than ours.
   const shared = loadSharedUpdate(dataDir);
   if (shared && compareVersions(shared.version, myVersion) >= 0) chat.setShare(shared);
+  const sharedSetup = loadSharedSetupUpdate(dataDir);
+  if (sharedSetup && compareVersions(sharedSetup.version, myVersion) >= 0) chat.setSetupShare(sharedSetup);
 
   chat.on('changed', update);
   chat.on('changed', checkUpdatesSoon);

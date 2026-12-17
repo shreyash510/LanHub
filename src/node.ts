@@ -123,9 +123,16 @@ export interface Contact {
   v?: string;
   /** The (signed) update version they can share, if any. */
   u?: string;
+  /** Signed standalone setup version, if available. */
+  us?: string;
 }
 
 const isVer = (v: unknown): v is string => typeof v === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v);
+const compareVersion = (a: string, b: string) => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+};
 
 export interface MemberRef {
   id: string;
@@ -184,9 +191,11 @@ type Item = { iid: string } & (
 );
 
 type Wire =
-  | { t: 'hello'; p: string; id: string; name: string; port: number; v?: string; u?: string }
+  | { t: 'hello'; p: string; id: string; name: string; port: number; v?: string; u?: string; us?: string }
   | { t: 'uget'; req: string }
   | { t: 'uinfo'; req: string; version: string; sig: string; size: number }
+  | { t: 'useget'; req: string }
+  | { t: 'usinfo'; req: string; version: string; sig: string; size: number }
   | { t: 'items'; items: Item[] }
   | { t: 'ack'; iids: string[] }
   | { t: 'fget'; req: string; fid: string }
@@ -207,7 +216,7 @@ type Wire =
   | { t: 'sroom'; on: boolean; title?: string; n?: number }
   | { t: 'ping' };
 
-type Announce = { t: 'here' | 'gone'; p: string; id: string; name: string; port: number; v?: string; u?: string };
+type Announce = { t: 'here' | 'gone'; p: string; id: string; name: string; port: number; v?: string; u?: string; us?: string };
 
 interface Store {
   v: 1;
@@ -442,6 +451,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   readonly version: string;
   /** A signed update this computer can give to others. */
   private share?: { file: string; version: string; sig: string };
+  private setupShare?: { file: string; version: string; sig: string };
 
   constructor(opts: NodeOptions) {
     super();
@@ -594,6 +604,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       port: this.port,
       v: this.version,
       u: this.share?.version,
+      us: this.setupShare?.version,
     };
     const buf = Buffer.from(JSON.stringify(a));
     for (const addr of broadcastAddresses()) udp.send(buf, this.discoveryPort, addr, () => undefined);
@@ -617,26 +628,28 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       }
       return;
     }
-    this.seen(a.id, a.name, plainIp(ip), port, a.v, a.u);
+    this.seen(a.id, a.name, plainIp(ip), port, a.v, a.u, a.us);
   }
 
   /** We heard from someone: add or update them. */
-  private seen(id: string, name: unknown, ip: string, port: number, v?: unknown, u?: unknown) {
+  private seen(id: string, name: unknown, ip: string, port: number, v?: unknown, u?: unknown, us?: unknown) {
     const c = this.store.contacts[id];
     const clean = cleanName(name);
     const wasOnline = this.isOnline(id);
     const ver = isVer(v) ? v : undefined;
     const upd = isVer(u) ? u : undefined;
+    const setupUpd = isVer(us) ? us : undefined;
     if (!c) {
-      this.store.contacts[id] = { id, name: clean, ip, port, lastSeen: Date.now(), v: ver, u: upd };
+      this.store.contacts[id] = { id, name: clean, ip, port, lastSeen: Date.now(), v: ver, u: upd, us: setupUpd };
       this.changed();
     } else {
-      const moved = c.name !== clean || c.ip !== ip || c.port !== port || c.v !== ver || c.u !== upd;
+      const moved = c.name !== clean || c.ip !== ip || c.port !== port || c.v !== ver || c.u !== upd || c.us !== setupUpd;
       c.name = clean;
       c.ip = ip;
       c.port = port;
       c.v = ver;
       c.u = upd;
+      c.us = setupUpd;
       c.lastSeen = Date.now();
       if (moved || !wasOnline) this.changed();
     }
@@ -707,6 +720,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       port: this.port,
       v: this.version,
       u: this.share?.version,
+      us: this.setupShare?.version,
     });
     onLines(socket, (msg) => this.onWire(conn, msg));
     return conn;
@@ -753,7 +767,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       this.conns.set(msg.id, conn);
       if (old && old !== conn) old.socket.destroy();
       const port = cleanPort(msg.port);
-      if (port) this.seen(msg.id, msg.name, plainIp(conn.socket.remoteAddress), port, msg.v, msg.u);
+      if (port) this.seen(msg.id, msg.name, plainIp(conn.socket.remoteAddress), port, msg.v, msg.u, msg.us);
       conn.onReady?.(msg.id);
       this.flush(msg.id);
       this.sendWaitingTyping(msg.id);
@@ -808,11 +822,25 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       case 'uget':
         void this.serveUpdate(conn, String(msg.req).slice(0, 40));
         break;
+      case 'useget':
+        void this.serveSetupUpdate(conn, String(msg.req).slice(0, 40));
+        break;
       case 'uinfo': {
         const r = this.receiving.get(String(msg.req));
         const size = Number(msg.size);
         if (!r || !isVer(msg.version) || typeof msg.sig !== 'string' || !Number.isInteger(size) || size < 0 || size > 100 * 1024 * 1024) {
           r?.reject(new Error('The update did not arrive correctly.'));
+          return;
+        }
+        r.size = size;
+        r.info = { version: msg.version, sig: msg.sig.slice(0, 200) };
+        break;
+      }
+      case 'usinfo': {
+        const r = this.receiving.get(String(msg.req));
+        const size = Number(msg.size);
+        if (!r || !isVer(msg.version) || typeof msg.sig !== 'string' || !Number.isInteger(size) || size < 0 || size > 100 * 1024 * 1024) {
+          r?.reject(new Error('The setup update did not arrive correctly.'));
           return;
         }
         r.size = size;
@@ -1462,6 +1490,12 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.announce('here');
   }
 
+  /** Share a signed PowerShell setup for standalone installs alongside the .vsix. */
+  setSetupShare(share: { file: string; version: string; sig: string } | undefined) {
+    this.setupShare = share && isVer(share.version) ? share : undefined;
+    this.announce('here');
+  }
+
   /** People online who can give us a newer version than ours. Newest first. */
   updateOffers(): { id: string; name: string; version: string }[] {
     const newer = (a: string, b: string) => {
@@ -1474,6 +1508,13 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       .filter((c) => c.u && newer(c.u, this.version) > 0 && this.isOnline(c.id))
       .map((c) => ({ id: c.id, name: c.name, version: c.u! }))
       .sort((a, b) => newer(b.version, a.version));
+  }
+
+  setupUpdateOffers(): { id: string; name: string; version: string }[] {
+    return Object.values(this.store.contacts)
+      .filter((c) => c.us && compareVersion(c.us, this.version) > 0 && this.isOnline(c.id))
+      .map((c) => ({ id: c.id, name: c.name, version: c.us! }))
+      .sort((a, b) => compareVersion(b.version, a.version));
   }
 
   private async serveUpdate(conn: Conn, req: string) {
@@ -1489,6 +1530,15 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       return;
     }
     write(conn.socket, { t: 'uinfo', req, version: s.version, sig: s.sig, size });
+    await this.streamFile(conn, req, s.file);
+  }
+
+  private async serveSetupUpdate(conn: Conn, req: string) {
+    const s = this.setupShare;
+    let size = -1;
+    try { size = s ? (await fs.promises.stat(s.file)).size : -1; } catch { size = -1; }
+    if (!s || size < 0) { write(conn.socket, { t: 'ferr', req, reason: 'No setup update to share.' }); return; }
+    write(conn.socket, { t: 'usinfo', req, version: s.version, sig: s.sig, size });
     await this.streamFile(conn, req, s.file);
   }
 
@@ -1524,6 +1574,32 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       if ((e as Error).message === 'Connection lost.') {
         throw new Error(`${this.nameOf(peer)} went offline. Try again when they are back.`);
       }
+      throw e;
+    }
+  }
+
+  async fetchSetupUpdate(peer: string, destPath: string, progress?: Progress): Promise<{ version: string; sig: string }> {
+    const conn = await this.connection(peer);
+    const req = newId();
+    const out = fs.createWriteStream(destPath);
+    let info: { version: string; sig: string } | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const r: Receiving = { conn, out, got: 0, size: -1, progress, resolve, reject };
+        this.receiving.set(req, r);
+        out.on('error', (e) => reject(new Error(`Could not write the setup update: ${e.message}`)));
+        write(conn.socket, { t: 'useget', req });
+        const done = r.resolve;
+        r.resolve = () => { info = r.info; done(); };
+      });
+      this.receiving.delete(req);
+      if (!info) throw new Error('The setup update did not arrive correctly.');
+      return info;
+    } catch (e) {
+      this.receiving.delete(req);
+      out.destroy();
+      await fs.promises.rm(destPath, { force: true }).catch(() => undefined);
+      if ((e as Error).message === 'Connection lost.') throw new Error(`${this.nameOf(peer)} went offline. Try again when they are back.`);
       throw e;
     }
   }
