@@ -319,6 +319,18 @@ export async function activate(context: vscode.ExtensionContext) {
   const termHost = new TermHost(chat, dataDir, {
     media: () => media.text,
     stream: () => streaming,
+    sharing: {
+      start: (ids) => sharing.start(ids),
+      stop: () => sharing.stop(),
+      allow: () => sharing.showSender(),
+      watch: async (name) => {
+        const q = name.replace(/^@/, '').toLowerCase();
+        const item = sharing.shares().find((s) => s.name.toLowerCase() === q || s.name.toLowerCase().startsWith(q));
+        if (!item) throw new Error(`No active share from ${name}. /share lists active screens.`);
+        await sharing.watch(item.id);
+      },
+      list: () => sharing.shares(),
+    },
     pin: async (action) => {
       if (action === 'set') {
         const value = await askNewPin('Set PIN', 1, 2);

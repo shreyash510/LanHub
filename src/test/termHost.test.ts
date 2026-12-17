@@ -64,10 +64,11 @@ const media: MediaText = {
   toggleSaveCurrent: async () => undefined,
 };
 
-async function makeHost(n: ChatNode, dir: string, locked?: { pin: string }) {
+async function makeHost(n: ChatNode, dir: string, locked?: { pin: string }, sharing?: NonNullable<ConstructorParameters<typeof TermHost>[2]['sharing']>) {
   let isLocked = !!locked;
   const host = new TermHost(n, dir, {
     media: () => media,
+    sharing,
     isLocked: () => isLocked,
     unlock: async (pin) => {
       if (pin === locked?.pin) {
@@ -240,6 +241,36 @@ test('cmd Zone lists rooms, joins by name, draws a board, and plays tic-tac-toe'
   cli.type('/move 5\r');
   await until(() => a.n.zoneState().room?.board[4] === 'X', 'move sent');
   cli.type('/zone\r');
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed && host.count === 0, 'closed');
+});
+
+test('cmd screen sharing commands call the existing share controls', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const calls: string[] = [];
+  const sharing = {
+    start: async (ids: string[]) => { calls.push(`start ${ids.join(',')}`); },
+    stop: () => calls.push('stop'),
+    allow: () => calls.push('allow'),
+    watch: async (name: string) => { calls.push(`watch ${name}`); },
+    list: () => [{ id: b.n.me.id, name: 'Bhushan', title: 'Screen' }],
+  };
+  const host = await makeHost(a.n, a.dir, undefined, sharing);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+  cli.type('/share\r');
+  await until(() => cli.screen.text.includes('screens shared with you'), 'share list');
+  cli.type('/share start @Bhushan\r');
+  await until(() => calls.some((x) => x.startsWith('start ')), 'start called');
+  assert.equal(calls[0], `start ${b.n.me.id}`);
+  cli.type('/watch Bhushan\r');
+  await until(() => calls.includes('watch Bhushan'), 'watch called');
+  cli.type('/share allow\r');
+  await until(() => calls.includes('allow'), 'allow called');
+  cli.type('/share stop\r');
+  await until(() => calls.includes('stop'), 'stop called');
   cli.type('/exit\r');
   await until(() => cli.screen.closed && host.count === 0, 'closed');
 });

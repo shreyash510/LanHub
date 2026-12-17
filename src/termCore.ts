@@ -55,6 +55,8 @@ const COMMANDS = [
   ['/play', 'chess|ttt|ludo|snake [@name]', 'join a room or open a game room'],
   ['/roll', '', 'roll the Ludo dice'],
   ['/move', '<square|1-9|piece>', 'make a game move'],
+  ['/share', 'start|stop|allow', 'share a screen with selected people'],
+  ['/watch', '<name>', 'open a screen shared with you'],
   ['/up', '/down', 'turn your Snake'],
   ['/left', '/right', 'turn your Snake'],
   ['/chats', '', 'list chats, then type a number'],
@@ -110,6 +112,7 @@ export interface TermHooks {
   pin?: (action: 'set' | 'off', pin?: string) => Promise<string>;
   notify?: (on: boolean) => Promise<void>;
   getFile?: (file: FileRef, open: boolean) => Promise<string>;
+  sharing?: { start(ids: string[]): Promise<void>; stop(): void; allow(): void; watch(name: string): Promise<void>; list(): { id: string; name: string; title: string }[] };
 }
 
 /**
@@ -529,6 +532,12 @@ export class TermCore {
         return this.groupCommand(arg);
       case 'zone':
         return this.zoneCommand();
+      case 'share':
+        return this.shareCommand(arg);
+      case 'watch':
+        if (!arg) return this.print(['  /watch <name>']);
+        try { await this.hooks.sharing?.watch(arg); return this.print([`  opening ${clean(arg)}'s screen`]); }
+        catch (e) { return this.print([`  ${(e as Error).message}`]); }
       case 'roll':
         return this.zoneAction({ a: 'roll' });
       case 'move':
@@ -756,6 +765,25 @@ export class TermCore {
     if (state.note) lines.push(`  ${clean(state.note)}`);
     if (state.room) lines.push('', ...this.zoneBoard(state.room));
     return this.print(lines);
+  }
+
+  private async shareCommand(arg: string) {
+    const [action, ...words] = arg.split(/\s+/);
+    const who = words.join(' ').trim();
+    const sharing = this.hooks.sharing;
+    if (!sharing) return this.print(['  screen sharing is unavailable here.']);
+    if (action === 'stop') { sharing.stop(); return this.print(['  stopping screen sharing']); }
+    if (action === 'allow') { sharing.allow(); return this.print(['  checking screen requests']); }
+    if (action === 'start') {
+      const contacts = this.chat.contacts().filter((p) => p.online);
+      const ids = who.toLowerCase() === 'all'
+        ? contacts.map((p) => p.id)
+        : who.split(/[\s,]+/).map((n) => n.replace(/^@/, '').toLowerCase()).filter(Boolean).map((n) => contacts.find((p) => p.name.toLowerCase() === n || p.name.toLowerCase().startsWith(n))?.id).filter((id): id is string => !!id);
+      try { await sharing.start(ids); return this.print([`  screen sharing started for ${ids.map((id) => this.chat.nameOf(id)).join(', ')}`]); }
+      catch (e) { return this.print([`  ${(e as Error).message}`, `  online: ${contacts.map((p) => p.name).join(', ') || 'nobody'}`]); }
+    }
+    const list = sharing.list();
+    return this.print([...(list.length ? ['  screens shared with you:', ...list.map((s, i) => `  ${i + 1}. ${clean(s.name)} — ${clean(s.title)}`)] : ['  no screens are being shared with you']), '  /share start @name|all  /watch name  /share allow  /share stop']);
   }
 
   private async playZone(arg: string) {

@@ -10,6 +10,7 @@ import { createMediaCore } from './media/core';
 import { ChatNode, cleanName, DEFAULT_PORT } from './node';
 import { PIN_KEY, PinLock, SecretStore } from './pinLock';
 import { Streaming } from './stream';
+import { CliSharing } from './cliSharing';
 import { compareVersions, loadSharedUpdate } from './update';
 import { TermCore } from './termCore';
 import { CLI_FILE, CliInfo, PIN_FILE, PinAsk, readLines, send, TermHost, ToCli } from './termHost';
@@ -183,6 +184,7 @@ async function standalone(dataDir: string, port: number) {
   await lock.init();
 
   let core: TermCore | undefined;
+  let host: TermHost;
   let electronNote = 0;
   /** Electron for the player and for Streaming: the same copy as in VS Code (downloaded once if needed). */
   const findElectron = async () => {
@@ -225,10 +227,16 @@ async function standalone(dataDir: string, port: number) {
     },
   });
 
+  const screenSharing = new CliSharing(chat, extDir, dataDir, (line) => {
+    core?.notice(line);
+    host?.notice(line);
+  });
+
   // Other vschat windows connect to this one.
-  const host = new TermHost(chat, dataDir, {
+  host = new TermHost(chat, dataDir, {
     media: () => media.text,
     stream: () => streaming,
+    sharing: screenSharing,
     pin: async (action, value) => {
       if (action === 'off') { await lock.removePin(); return 'PIN removed.'; }
       if (!value) return 'use /pin set <4 digits> here; the PIN is stored as a salted hash.';
@@ -250,6 +258,7 @@ async function standalone(dataDir: string, port: number) {
     core?.end();
     host.stop();
     streaming.dispose();
+    screenSharing.dispose();
     media.dispose();
     chat.stop();
     // Let "gone" reach the network before leaving.
@@ -276,6 +285,7 @@ async function standalone(dataDir: string, port: number) {
       exit: () => close(),
       clearFirst: true,
       stream: () => streaming,
+      sharing: screenSharing,
       pin: async (action, value) => {
         if (action === 'off') { await lock.removePin(); return 'PIN removed.'; }
         if (!value) return 'use /pin set <4 digits> here; the PIN is stored as a salted hash.';
