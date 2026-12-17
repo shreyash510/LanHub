@@ -6,7 +6,6 @@ const GAMES: { id: GameId; icon: string }[] = [
   { id: 'ttt', icon: '#' },
   { id: 'ludo', icon: '⚄' },
   { id: 'snake', icon: '🐍' },
-  { id: 'tanks', icon: '💥' },
 ];
 
 type Node =

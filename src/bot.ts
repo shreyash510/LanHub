@@ -2,7 +2,6 @@ import { Color, inCheck, legalMoves, Move, play, Position } from './chess';
 import { ludoMove, YARD } from './ludo';
 import { ahead, Dir, SNAKE_H, SNAKE_W, SnakeBoard } from './snake';
 import { tttFree, tttWinner } from './ttt';
-import { BLAST, TANK_W, TankBoard, tankFly } from './tanks';
 
 /**
  * The bot: plays when nobody else is around. Not too strong, not silly.
@@ -96,33 +95,6 @@ export function ludoBotPiece(pieces: number[][], seat: number, dice: number, can
     }
   }
   return best;
-}
-
-// ── Tank Battle: tries many shots in its head, takes the one that lands nearest a tank, then misses a little ──
-
-export function tankBotAim(b: TankBoard, seat: number, rand: () => number = Math.random): { angle: number; power: number } {
-  const me = b.tanks[seat]!;
-  // The weakest enemy tank first (it is closest to losing).
-  const targets = b.tanks
-    .map((t, i) => ({ t, i }))
-    .filter((x) => x.i !== seat && x.t?.alive)
-    .sort((p, q) => p.t!.hp - q.t!.hp);
-  let best = { angle: me.x < TANK_W / 2 ? 45 : 135, power: 60, err: Infinity };
-  for (const { t, i } of targets) {
-    const right = t!.x > me.x;
-    for (let angle = right ? 15 : 95; angle <= (right ? 85 : 165); angle += 3) {
-      for (let power = 15; power <= 100; power += 3) {
-        const fly = tankFly(b, seat, angle, power);
-        let err = fly.hit === i ? 0 : fly.boom ? Math.abs(fly.boom[0] - t!.x) : 99;
-        if (fly.boom && Math.abs(fly.boom[0] - me.x) <= BLAST + 1) err += 50; // not too close to itself
-        if (err < best.err) best = { angle, power, err };
-      }
-    }
-  }
-  return {
-    angle: Math.max(0, Math.min(180, best.angle + Math.round((rand() - 0.5) * 6))),
-    power: Math.max(1, Math.min(100, best.power + Math.round((rand() - 0.5) * 8))),
-  };
 }
 
 // ── Snake: stays alive first (no bodies ahead, room to move), then goes for the nearest food ──

@@ -3,8 +3,7 @@ import { Color, End, findEnd, inCheck, legalMoves, Move, moveText, other, play, 
 import { DONE, LUDO_NAMES, ludoMove, movable, nextSeat, YARD } from './ludo';
 import { Dir, isDir, SNAKE_H, SNAKE_W, SnakeBoard, snakesAlive, snakeStart, snakeStep, snakeTurn } from './snake';
 import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner } from './ttt';
-import { BOT_PREFIX, chessBotMove, isBot, ludoBotPiece, snakeBotDir, tankBotAim, tttBotMove } from './bot';
-import { Tank, TANK_FUEL, TANK_H, TANK_HP, TANK_W, TankBoard, tankDrive, tankFire, TankShot, tankSkip, tanksAlive, tankStart } from './tanks';
+import { BOT_PREFIX, chessBotMove, isBot, ludoBotPiece, snakeBotDir, tttBotMove } from './bot';
 
 /**
  * The Zone: a room where two people play and others can watch.
@@ -20,38 +19,9 @@ import { Tank, TANK_FUEL, TANK_H, TANK_HP, TANK_W, TankBoard, tankDrive, tankFir
 export const MAX_ROOM_TEXT = 500;
 
 /** The games of the Zone. Rooms from before games existed are chess. */
-export type GameId = 'chess' | 'ttt' | 'ludo' | 'snake' | 'tanks';
-export const isGame = (g: unknown): g is GameId => g === 'chess' || g === 'ttt' || g === 'ludo' || g === 'snake' || g === 'tanks';
-export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo', snake: 'Snake', tanks: 'Tank Battle' };
-
-/** Tank Battle in a room (2–4 players, one after the other). Seats like Ludo: 0 … 3. */
-export interface TankRoom {
-  seats: (Person | null)[];
-  size: number;
-  allowed: number[];
-  board?: TankBoard;
-  /** When the current turn started (a turn has a time limit). */
-  turnAt?: number;
-  again: number[];
-}
-
-/** What the people in a Tank Battle room see. */
-export interface TankView {
-  seats: (Seat | null)[];
-  size: number;
-  allowed: number[];
-  w: number;
-  h: number;
-  ground: number[];
-  tanks: (Tank | null)[];
-  wind: number;
-  turn: number;
-  fuel: number;
-  last?: TankShot;
-  again: number[];
-  /** Milliseconds left in this turn. */
-  turnLeft: number;
-}
+export type GameId = 'chess' | 'ttt' | 'ludo' | 'snake';
+export const isGame = (g: unknown): g is GameId => g === 'chess' || g === 'ttt' || g === 'ludo' || g === 'snake';
+export const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo', snake: 'Snake' };
 
 /** Snake in a room (2–4 players, all at the same time). Seats like Ludo: 0 Red … 3 Blue. */
 export interface SnakeRoom {
@@ -148,10 +118,7 @@ export type ZoneAction =
   | { a: 'nodraw' }
   | { a: 'again' }
   /** Nobody to play with: the bot takes a free seat (all free seats with `fill`). */
-  | { a: 'bot'; fill?: boolean }
-  /** Tank Battle: drive one column left (-1) or right (1), or fire. */
-  | { a: 'drive'; d: -1 | 1 }
-  | { a: 'fire'; angle: number; power: number };
+  | { a: 'bot'; fill?: boolean };
 
 /** One line in the list of rooms. Everyone on the network sees these. */
 export interface RoomInfo {
@@ -194,7 +161,6 @@ export interface RoomView {
   line?: number[];
   ludo?: LudoView;
   snake?: SnakeView;
-  tank?: TankView;
   state: RoomStage;
   w?: Seat;
   b?: Seat;
@@ -240,7 +206,6 @@ export interface Room {
   ttt?: string;
   lu?: LudoState;
   sn?: SnakeRoom;
-  tk?: TankRoom;
   state: RoomStage;
   w?: Person;
   b?: Person;
@@ -265,15 +230,6 @@ export class Zone {
 
   /** Ludo: skip the turn of someone who did nothing in time. Returns true if anything changed. */
   ludoTimeouts(now = Date.now()): boolean {
-    // Tank Battle: a turn not played in time passes to the next tank.
-    const tk = this.room?.tk;
-    if (tk?.board && this.room!.state === 'playing' && now - (tk.turnAt ?? now) >= this.tankTurnMs) {
-      const who = tk.seats[tk.board.turn]?.name ?? 'Someone';
-      tankSkip(tk.board, this.tankRand);
-      tk.turnAt = now;
-      this.addLine(this.room!, `${who}'s turn passed (no shot in ${Math.round(this.tankTurnMs / 1000)} seconds).`);
-      return true;
-    }
     const room = this.room;
     const lu = room?.lu;
     if (!room || !lu || room.state !== 'playing') return false;
@@ -319,18 +275,17 @@ export class Zone {
   private addBot(room: Room, fill = false) {
     const bots = this.people().filter((p) => isBot(p.id)).length;
     const bot = (n: number): Person => ({ id: `${BOT_PREFIX}${randomBytes(4).toString('hex')}`, name: n ? `Bot ${n + 1}` : 'Bot' });
-    if (room.lu || room.sn || room.tk) {
+    if (room.lu || room.sn) {
       if (room.state === 'playing') return;
-      const seats = room.lu ? room.lu.seats : room.sn ? room.sn.seats : room.tk!.seats;
-      const allowed = room.lu ? ludoAllowed(room.lu) : room.sn ? room.sn.allowed : room.tk!.allowed;
+      const seats = room.lu ? room.lu.seats : room.sn!.seats;
+      const allowed = room.lu ? ludoAllowed(room.lu) : room.sn!.allowed;
       let n = bots;
       for (const i of allowed) {
         // (Adding a bot can fill the room and start the game.)
         if (seats[i] || (room.state as RoomStage) === 'playing') continue;
         const p = bot(n++);
         if (room.lu) this.ludoEnter(room, room.lu, p);
-        else if (room.sn) this.snakeEnter(room, room.sn, p);
-        else this.tankEnter(room, room.tk!, p);
+        else this.snakeEnter(room, room.sn!, p);
         if (!fill) break;
       }
       return;
@@ -357,15 +312,6 @@ export class Zone {
       return true;
     }
     if (room.sn) return false; // Snake bots steer in snakeTick
-    if (room.tk) {
-      const tk = room.tk;
-      const b = tk.board;
-      const p = b && tk.seats[b.turn];
-      if (!b || !p || !isBot(p.id)) return false;
-      const aim = tankBotAim(b, b.turn, rand);
-      this.tankAct(room, tk, p.id, p.name, { a: 'fire', angle: aim.angle, power: aim.power });
-      return true;
-    }
     if (room.game === 'ttt') {
       const board = room.ttt ?? TTT_EMPTY;
       const mark = tttTurn(board);
@@ -386,8 +332,8 @@ export class Zone {
 
   /** After a game: when a person asked for another one, the bots say yes too. */
   private botAgain(room: Room): boolean {
-    if (room.lu || room.sn || room.tk) {
-      const st = room.lu ?? room.sn ?? room.tk!;
+    if (room.lu || room.sn) {
+      const st = room.lu ?? room.sn!;
       const seats = st.seats;
       const asked = st.again.some((i) => !isBot(seats[i]?.id));
       const missing = seats.map((p, i) => (p && isBot(p.id) && !st.again.includes(i) ? i : -1)).filter((i) => i >= 0);
@@ -395,8 +341,7 @@ export class Zone {
       st.again.push(...missing);
       if (seats.every((x, i) => !x || st.again.includes(i))) {
         if (room.lu) this.ludoStart(room, room.lu);
-        else if (room.sn) this.snakeStartGame(room, room.sn);
-        else this.tankStartGame(room, room.tk!);
+        else this.snakeStartGame(room, room.sn!);
       }
       return true;
     }
@@ -412,27 +357,6 @@ export class Zone {
 
   create(name: string, side: unknown, game: unknown = 'chess', players: unknown = 4) {
     if (this.room) return;
-    if (game === 'tanks') {
-      const seat = ['0', '1', '2', '3'].includes(String(side)) ? Number(side) : randomInt(4);
-      const size = players === 3 || players === 4 ? players : 2;
-      const seats: (Person | null)[] = [null, null, null, null];
-      seats[seat] = { id: this.owner, name };
-      this.room = {
-        id: randomBytes(8).toString('hex'),
-        name: `${name}'s room`,
-        game: 'tanks',
-        state: 'waiting',
-        watch: [],
-        pos: START,
-        keys: [],
-        moves: [],
-        again: [],
-        chat: [],
-        lines: 0,
-        tk: { seats, size, allowed: ludoColors(seat, size), again: [] },
-      };
-      return;
-    }
     if (game === 'snake') {
       const seat = ['0', '1', '2', '3'].includes(String(side)) ? Number(side) : randomInt(4);
       const size = players === 2 || players === 3 ? players : 4;
@@ -512,7 +436,6 @@ export class Zone {
 
     if (room.game === 'ludo') return this.ludoAct(room, id, name, action);
     if (room.game === 'snake') return this.snakeAct(room, id, name, action);
-    if (room.tk) return this.tankAct(room, room.tk, id, name, action);
 
     // Only players from here on.
     const me: Color | undefined = room.w?.id === id ? 'w' : room.b?.id === id ? 'b' : undefined;
@@ -575,16 +498,14 @@ export class Zone {
         name: r.name,
         game: r.game ?? 'chess',
         state: r.state,
-        players: (r.lu ? r.lu.seats : r.sn ? r.sn.seats : r.tk ? r.tk.seats : [r.w, r.b]).filter((p): p is Person => !!p).map((p) => p.name),
+        players: (r.lu ? r.lu.seats : r.sn ? r.sn.seats : [r.w, r.b]).filter((p): p is Person => !!p).map((p) => p.name),
         watching: r.watch.length,
         open: r.lu
           ? r.state !== 'playing' && r.lu.seats.filter(Boolean).length < ludoSize(r.lu)
           : r.sn
             ? r.state !== 'playing' && r.sn.seats.filter(Boolean).length < r.sn.size
-            : r.tk
-              ? r.state !== 'playing' && r.tk.seats.filter(Boolean).length < r.tk.size
-              : !r.w || !r.b,
-        size: r.lu ? ludoSize(r.lu) : r.sn ? r.sn.size : r.tk ? r.tk.size : undefined,
+            : !r.w || !r.b,
+        size: r.lu ? ludoSize(r.lu) : r.sn ? r.sn.size : undefined,
       }
     );
   }
@@ -593,7 +514,7 @@ export class Zone {
 
   private people(): Person[] {
     const r = this.room;
-    return r ? [r.w, r.b, ...(r.lu?.seats ?? []), ...(r.sn?.seats ?? []), ...(r.tk?.seats ?? []), ...r.watch].filter((p): p is Person => !!p) : [];
+    return r ? [r.w, r.b, ...(r.lu?.seats ?? []), ...(r.sn?.seats ?? []), ...r.watch].filter((p): p is Person => !!p) : [];
   }
 
   private person(id: string): Person | undefined {
@@ -603,7 +524,6 @@ export class Zone {
   private enter(room: Room, p: Person) {
     if (room.lu) return this.ludoEnter(room, room.lu, p);
     if (room.sn) return this.snakeEnter(room, room.sn, p);
-    if (room.tk) return this.tankEnter(room, room.tk, p);
     if (room.w?.id === p.id || room.b?.id === p.id) return;
     const free: Color | undefined = !room.w ? 'w' : !room.b ? 'b' : undefined;
     const wasWatching = room.watch.some((x) => x.id === p.id);
@@ -678,14 +598,6 @@ export class Zone {
   }
 
   private remove(room: Room, id: string, how: string) {
-    if (room.tk && id !== this.owner) {
-      const name = this.person(id)?.name ?? '';
-      const s = room.tk.seats.findIndex((x) => x?.id === id);
-      if (s >= 0) this.tankOut(room, room.tk, s);
-      room.watch = room.watch.filter((x) => x.id !== id);
-      this.addLine(room, `${name} ${how}.`);
-      return;
-    }
     if (room.sn && id !== this.owner) {
       const name = this.person(id)?.name ?? '';
       const s = room.sn.seats.findIndex((x) => x?.id === id);
@@ -724,105 +636,6 @@ export class Zone {
     }
     room.watch = room.watch.filter((p) => p.id !== id);
     this.addLine(room, `${name} ${how}.`);
-  }
-
-  // ───────────────────────────── Tank Battle ─────────────────────────────
-
-  /** Tank Battle: time for one turn; then it passes to the next tank. */
-  tankTurnMs = 60_000;
-  tankRand: () => number = Math.random;
-
-  private tankEnter(room: Room, tk: TankRoom, p: Person) {
-    if (tk.seats.some((x) => x?.id === p.id)) return;
-    const free = tk.allowed.find((i) => !tk.seats[i]) ?? -1;
-    if (room.state === 'playing' || free < 0) {
-      if (room.watch.some((x) => x.id === p.id)) return;
-      room.watch.push(p);
-      this.addLine(room, `${p.name} is watching.`);
-      return;
-    }
-    room.watch = room.watch.filter((x) => x.id !== p.id);
-    tk.seats[free] = p;
-    tk.again = [];
-    this.addLine(room, `${p.name} joined.`);
-    if (room.state === 'waiting' && tk.seats.filter(Boolean).length >= tk.size) this.tankStartGame(room, tk);
-  }
-
-  private tankStartGame(room: Room, tk: TankRoom) {
-    room.state = 'playing';
-    room.result = undefined;
-    room.moves = [];
-    tk.board = tankStart(tk.seats.map(Boolean), this.tankRand);
-    tk.turnAt = Date.now();
-    tk.again = [];
-    this.addLine(room, `New battle. ${tk.seats[tk.board.turn]?.name ?? 'Someone'} goes first. Drive, aim, fire!`);
-  }
-
-  private tankAct(room: Room, tk: TankRoom, id: string, name: string, action: ZoneAction) {
-    const seat = tk.seats.findIndex((x) => x?.id === id);
-    if (seat < 0) return;
-    const b = tk.board;
-    switch (action.a) {
-      case 'drive':
-        if (room.state === 'playing' && b && (action.d === -1 || action.d === 1)) tankDrive(b, seat, action.d);
-        break;
-      case 'fire': {
-        if (room.state !== 'playing' || !b || b.turn !== seat) return;
-        const angle = Number(action.angle);
-        const power = Number(action.power);
-        if (!Number.isFinite(angle) || !Number.isFinite(power)) return;
-        const shot = tankFire(b, seat, angle, power, this.tankRand);
-        if (!shot) return;
-        room.moves.push(`${name} ${Math.round(angle)}° ${Math.round(power)}`);
-        tk.turnAt = Date.now();
-        const hits = shot.hits.map((h) => `${h.seat === seat ? 'itself' : tk.seats[h.seat]?.name ?? 'a tank'} (-${h.damage})`);
-        this.addLine(room, `${name} fired${hits.length ? `: hit ${hits.join(', ')}` : shot.boom ? ' and missed' : ': the shell flew off the field'}.`);
-        for (const h of shot.hits) if (!b.tanks[h.seat]?.alive) this.addLine(room, `${tk.seats[h.seat]?.name ?? 'A tank'} is out!`);
-        this.tankCheckEnd(room, tk);
-        break;
-      }
-      case 'again':
-        if (room.state !== 'over' || tk.seats.filter(Boolean).length < 2 || tk.again.includes(seat)) return;
-        tk.again.push(seat);
-        if (tk.seats.every((x, i) => !x || tk.again.includes(i))) this.tankStartGame(room, tk);
-        break;
-      case 'resign': {
-        const t = b?.tanks[seat];
-        if (room.state === 'playing' && t?.alive) {
-          t.alive = false;
-          t.hp = 0;
-          this.addLine(room, `${name} gave up.`);
-          if (b!.turn === seat) tankSkip(b!, this.tankRand);
-          this.tankCheckEnd(room, tk);
-        }
-        break;
-      }
-    }
-  }
-
-  /** Over when at most one tank is left. */
-  private tankCheckEnd(room: Room, tk: TankRoom) {
-    const b = tk.board;
-    if (!b || room.state !== 'playing') return;
-    const alive = tanksAlive(b);
-    if (alive.length > 1) return;
-    room.state = 'over';
-    tk.again = [];
-    const text = alive.length === 1 ? `${tk.seats[alive[0]]?.name ?? 'Someone'} won: the last tank standing.` : 'Draw: no tank is left.';
-    room.result = { text };
-    this.addLine(room, text);
-  }
-
-  /** A player left the room. */
-  private tankOut(room: Room, tk: TankRoom, seat: number) {
-    tk.seats[seat] = null;
-    tk.again = tk.again.filter((x) => x !== seat);
-    const b = tk.board;
-    if (room.state !== 'playing' || !b) return;
-    const t = b.tanks[seat];
-    if (t) t.alive = false;
-    if (b.turn === seat) tankSkip(b, this.tankRand);
-    this.tankCheckEnd(room, tk);
   }
 
   // ───────────────────────────── Snake ─────────────────────────────
@@ -1106,40 +919,6 @@ export class Zone {
     const r = this.room;
     if (!r) return undefined;
     const seat = (p?: Person): Seat | undefined => p && { id: p.id, name: p.name, online: p.offAt === undefined };
-    if (r.tk) {
-      const tk = r.tk;
-      const b = tk.board;
-      return {
-        id: r.id,
-        name: r.name,
-        game: 'tanks',
-        state: r.state,
-        watchers: r.watch.map((p) => p.name),
-        board: '',
-        turn: 'w',
-        check: false,
-        moves: r.moves,
-        legal: [],
-        again: [],
-        result: r.result,
-        chat: r.chat,
-        tank: {
-          seats: tk.seats.map((p) => (p ? seat(p)! : null)),
-          size: tk.size,
-          allowed: tk.allowed,
-          w: TANK_W,
-          h: TANK_H,
-          ground: b ? b.ground : [],
-          tanks: b ? b.tanks : [null, null, null, null],
-          wind: b ? b.wind : 0,
-          turn: b ? b.turn : 0,
-          fuel: b ? b.fuel : 0,
-          last: b?.last,
-          again: tk.again,
-          turnLeft: r.state === 'playing' ? Math.max(0, (tk.turnAt ?? Date.now()) + this.tankTurnMs - Date.now()) : 0,
-        },
-      };
-    }
     if (r.sn) {
       const sn = r.sn;
       const b = sn.board;
@@ -1267,7 +1046,7 @@ export function cleanView(x: unknown): RoomView | undefined {
   const r = x as RoomView;
   if (!r || !isRoomId(r.id) || !isStage(r.state)) return undefined;
   const game: GameId = isGame(r.game) ? r.game : 'chess';
-  const boardOk = game === 'ludo' || game === 'snake' || game === 'tanks' ? /^$/ : game === 'ttt' ? /^[XO.]{9}$/ : /^[KQRBNPkqrbnp.]{64}$/;
+  const boardOk = game === 'ludo' || game === 'snake' ? /^$/ : game === 'ttt' ? /^[XO.]{9}$/ : /^[KQRBNPkqrbnp.]{64}$/;
   if (typeof r.board !== 'string' || !boardOk.test(r.board)) return undefined;
   if (![r.watchers, r.moves, r.legal, r.again, r.chat].every(Array.isArray)) return undefined;
   const size = game === 'ttt' ? 9 : 64;
@@ -1282,7 +1061,6 @@ export function cleanView(x: unknown): RoomView | undefined {
     line: Array.isArray(r.line) && r.line.length === 3 && r.line.every(isSquare) ? r.line : undefined,
     ludo: game === 'ludo' ? cleanLudo(r.ludo) : undefined,
     snake: game === 'snake' ? cleanSnake(r.snake) : undefined,
-    tank: game === 'tanks' ? cleanTank(r.tank) : undefined,
     state: r.state,
     w: seat(r.w),
     b: seat(r.b),
@@ -1326,42 +1104,6 @@ const ORDINAL = ['1st', '2nd', '3rd', '4th'];
 /** Rooms saved before the player count existed are for 4. */
 const ludoSize = (lu: LudoState) => lu.size ?? 4;
 const ludoAllowed = (lu: LudoState) => lu.allowed ?? [0, 1, 2, 3];
-
-/** Checks a Tank Battle room that came over the network. */
-function cleanTank(x: unknown): TankView | undefined {
-  const v = x as TankView;
-  if (!v || !Array.isArray(v.seats) || v.seats.length !== 4 || !Array.isArray(v.tanks) || v.tanks.length !== 4 || !Array.isArray(v.ground)) return undefined;
-  const int = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi;
-  const num = (n: unknown, lo: number, hi: number) => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
-  const last = v.last;
-  return {
-    seats: v.seats.map((s) => (s && typeof s.id === 'string' ? { id: s.id, name: short(s.name), online: s.online === true } : null)),
-    size: v.size === 3 || v.size === 4 ? v.size : 2,
-    allowed: Array.isArray(v.allowed) ? v.allowed.filter((i) => int(i, 0, 3)) : [0, 1, 2, 3],
-    w: TANK_W,
-    h: TANK_H,
-    ground: v.ground.length === TANK_W && v.ground.every((g) => int(g, 0, TANK_H)) ? [...v.ground] : [],
-    tanks: v.tanks.map((t) =>
-      t && int(t.x, 0, TANK_W - 1)
-        ? { x: t.x, hp: int(t.hp, 0, TANK_HP) ? t.hp : 0, alive: t.alive === true, angle: int(t.angle, 0, 180) ? t.angle : 45, power: int(t.power, 1, 100) ? t.power : 50 }
-        : null
-    ),
-    wind: int(v.wind, -5, 5) ? v.wind : 0,
-    turn: int(v.turn, 0, 3) ? v.turn : 0,
-    fuel: int(v.fuel, 0, TANK_FUEL) ? v.fuel : 0,
-    last:
-      last && int(last.by, 0, 3) && Array.isArray(last.path)
-        ? {
-            by: last.by,
-            path: last.path.filter((n) => num(n, -50, 500)).slice(0, 800),
-            boom: Array.isArray(last.boom) && last.boom.length === 2 && last.boom.every((n) => num(n, -50, 500)) ? [last.boom[0], last.boom[1]] : undefined,
-            hits: Array.isArray(last.hits) ? last.hits.filter((h) => h && int(h.seat, 0, 3) && int(h.damage, 0, TANK_HP)).slice(0, 4) : [],
-          }
-        : undefined,
-    again: Array.isArray(v.again) ? v.again.filter((i) => int(i, 0, 3)) : [],
-    turnLeft: int(v.turnLeft, 0, 600_000) ? v.turnLeft : 0,
-  };
-}
 
 function cleanSnake(x: unknown): SnakeView | undefined {
   const v = x as SnakeView;
