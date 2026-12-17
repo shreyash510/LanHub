@@ -400,7 +400,7 @@ code --install-extension vscode-chess-<version>.vsix --force
 
 After that, new versions come through **Updates from a colleague**.
 
-## Install without VS Code (one .ps1 file)
+## Install with one .ps1 file (vschat, and the VS Code extension too)
 
 Copy `dist/lanchess-setup-<version>.ps1` to the Windows computer. In PowerShell, run:
 
@@ -411,8 +411,12 @@ powershell -ExecutionPolicy Bypass -File .\lanchess-setup-<version>.ps1
 It installs for your Windows user, checks the embedded app and Electron download, and adds `vschat` to your user
 PATH. No administrator account is needed. Open a new cmd window and type `vschat`.
 
-LAN Chess uses the VS Code global storage folder when it exists, so chats, name and PIN stay with that copy. Otherwise
-it keeps them in `%APPDATA%\LanChess`. If Windows asks about the firewall, allow Private networks so people on your
+**VS Code:** if VS Code is installed, the same file also installs the LAN Chess **extension** in it (the `.vsix` is
+inside the setup). If VS Code is open, Reload Window after. No VS Code: only vschat is installed; run the setup again
+after installing VS Code to add the extension. `-NoVSCode` skips the extension. `-Uninstall` removes it from VS Code too.
+
+With VS Code, LAN Chess always uses the VS Code global storage folder, so vschat and the extension share the same
+chats, name and PIN. Without VS Code it keeps them in `%APPDATA%\LanChess`. If Windows asks about the firewall, allow Private networks so people on your
 LAN can find you. The setup can print an administrator command to add the optional Private network firewall rule.
 
 Run the same file again to repair or upgrade. To remove the app and keep chats, run:

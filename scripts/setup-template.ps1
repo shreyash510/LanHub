@@ -1,4 +1,4 @@
-param([switch]$Uninstall, [switch]$RemoveData)
+param([switch]$Uninstall, [switch]$RemoveData, [switch]$NoVSCode)
 $ErrorActionPreference = 'Stop'
 $Version = '@@VERSION@@'
 $ExpectedHash = '@@SHA256@@'
@@ -8,8 +8,22 @@ $VersionDir = Join-Path $InstallRoot $Version
 $BinDir = Join-Path $env:USERPROFILE '.lanchess\bin'
 $DataDir = Join-Path $env:APPDATA 'LanChess'
 $GlobalStore = Join-Path $env:APPDATA 'Code\User\globalStorage\turbosoft.vscode-chess'
-$ifGlobalStoreExists = Test-Path $GlobalStore
-if ($ifGlobalStoreExists) { $DataDir = $GlobalStore }
+
+# VS Code's command line (code.cmd), if VS Code is installed: the LAN Chess extension is installed there too.
+function Find-VSCode {
+  $c = Get-Command code.cmd -ErrorAction SilentlyContinue
+  if ($c) { return $c.Source }
+  foreach ($p in @(
+      (Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code\bin\code.cmd'),
+      (Join-Path $env:ProgramFiles 'Microsoft VS Code\bin\code.cmd'),
+      (Join-Path ${env:ProgramFiles(x86)} 'Microsoft VS Code\bin\code.cmd'))) {
+    if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+  }
+  return $null
+}
+$Code = if ($NoVSCode) { $null } else { Find-VSCode }
+# With VS Code, vschat and the extension must use the same folder: the same chats, name and PIN.
+if ($Code -or (Test-Path $GlobalStore)) { $DataDir = $GlobalStore }
 $ElectronVersion = '45.5.0'
 $ElectronArch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
 $ElectronDir = Join-Path $DataDir "electron\electron-v45.5.0-win32-$ElectronArch"
@@ -46,6 +60,13 @@ if ($Uninstall) {
   Remove-Item -LiteralPath (Join-Path $BinDir 'vschat.cmd') -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath (Join-Path $BinDir 'lanchess.cmd') -Force -ErrorAction SilentlyContinue
   Update-UserPath $false
+  if ($Code) {
+    $ErrorActionPreference = 'Continue'
+    & $Code --uninstall-extension turbosoft.vscode-chess 2>&1 | Out-Null
+    $ok = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = 'Stop'
+    if ($ok) { Write-Host 'The LAN Chess extension was removed from VS Code.' }
+  }
   if ($RemoveData) { Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue }
   Write-Host 'LAN Chess was uninstalled.'
   if (-not $RemoveData) { Write-Host "Chats and settings were kept in $DataDir" }
@@ -110,4 +131,25 @@ try {
   } else { Write-Host 'The first time you type vschat, Windows may ask about the firewall: allow Private networks, or others cannot find you.' }
 } catch { Write-Host 'Windows Firewall could not be configured. Allow LAN Chess on Private networks to chat.' }
 Write-Progress -Activity 'Installing LAN Chess' -Completed
+
+# VS Code: install the same LAN Chess as an extension (chat panel, Zone, Media, sharing).
+$vsix = Join-Path $VersionDir 'extension.vsix'
+if ($Code -and (Test-Path -LiteralPath $vsix)) {
+  Write-Host 'Installing the LAN Chess extension in VS Code...'
+  # VS Code prints warnings on stderr; in Windows PowerShell 5.1 that must not stop the setup.
+  $ErrorActionPreference = 'Continue'
+  $out = & $Code --install-extension $vsix --force 2>&1
+  $ok = $LASTEXITCODE -eq 0
+  $ErrorActionPreference = 'Stop'
+  if ($ok) {
+    Write-Host 'LAN Chess is installed in VS Code. If VS Code is open: Ctrl+Shift+P > Reload Window.'
+  } else {
+    Write-Host "Could not install the VS Code extension ($($out | Select-Object -Last 1)). vschat works anyway."
+    Write-Host "To try by hand: code --install-extension `"$vsix`" --force"
+  }
+} elseif ($NoVSCode) {
+  Write-Host 'VS Code extension skipped (-NoVSCode).'
+} else {
+  Write-Host 'VS Code was not found, so only vschat was installed. Run this setup again after installing VS Code to add the extension.'
+}
 Write-Host 'Open a new cmd window and type vschat'

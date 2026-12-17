@@ -50,7 +50,8 @@ function walk(dir, prefix, out) {
   }
 }
 
-function build() {
+/** requireVsix: the real build (npm run package:cli) needs the .vsix of the same version; tests do not. */
+function build({ requireVsix = false } = {}) {
   const pkg = require(path.join(root, 'package.json'));
   const dist = path.join(root, 'dist');
   fs.mkdirSync(dist, { recursive: true });
@@ -58,6 +59,10 @@ function build() {
   walk(path.join(root, 'out'), 'out', files);
   walk(path.join(root, 'media'), 'media', files);
   files.push(['package.json', fs.readFileSync(path.join(root, 'package.json'))]);
+  // The VS Code extension of the same version: the setup installs it when VS Code is there.
+  const vsix = path.join(dist, `vscode-chess-${pkg.version}.vsix`);
+  if (fs.existsSync(vsix)) files.push(['extension.vsix', fs.readFileSync(vsix)]);
+  else if (requireVsix) throw new Error(`Run "npm run package" first: ${path.relative(root, vsix)} is missing.`);
   const payload = zip(files);
   const hash = crypto.createHash('sha256').update(payload).digest('hex');
   const template = fs.readFileSync(path.join(__dirname, 'setup-template.ps1'), 'ascii');
@@ -68,5 +73,5 @@ function build() {
   return output;
 }
 
-if (require.main === module) build();
+if (require.main === module) build({ requireVsix: true });
 module.exports = { crc32, zip, build };
