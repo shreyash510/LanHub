@@ -280,9 +280,7 @@ export class TermCore {
               ...this.chat.messages(this.key).slice(-20).flatMap((m) => this.lineOf(m)),
               `  chat: ${clean(this.chat.summary(this.key)?.title ?? '')}   (/chat to pick another chat, /help for all)`,
             ]
-          : this.chat.chats().length
-            ? ['  no chat selected. Type /chat to choose one, or /youtube or /media.']
-            : ['  no chats yet. People show up when they open LAN Chess on the same network. /chat lists them.'];
+          : []; // like a real cmd: only the prompt. /chat, /media or /help when you want something.
     this.out.fire(lines.map((l) => l + '\r\n').join('') + this.cwd());
   }
 

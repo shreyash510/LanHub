@@ -34,7 +34,7 @@ function Write-Commands {
   $electron = Join-Path $ElectronDir 'electron.exe'
   $cli = Join-Path $VersionDir 'out\cli.js'
   $data = $DataDir
-  $v = "@echo off`r`nrem LANCHESS_STANDALONE_VERSION=$Version`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %*`r`n"
+  $v = "@echo off`r`nrem LANCHESS_STANDALONE_VERSION=$Version`r`nsetlocal`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %*`r`nif errorlevel 1 pause`r`nendlocal`r`n"
   [IO.File]::WriteAllText((Join-Path $BinDir 'vschat.cmd'), $v, [Text.Encoding]::ASCII)
   $l = "@echo off`r`ncall `"%~dp0vschat.cmd`" %*`r`n"
   [IO.File]::WriteAllText((Join-Path $BinDir 'lanchess.cmd'), $l, [Text.Encoding]::ASCII)
@@ -104,8 +104,10 @@ try {
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $principal = New-Object Security.Principal.WindowsPrincipal($identity)
   if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    foreach ($port in @(47800,47801)) { New-NetFirewallRule -DisplayName "LAN Chess ($port)" -Direction Inbound -Protocol TCP -LocalPort $port -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null }
-  } else { Write-Host 'To allow LAN play, run as administrator: New-NetFirewallRule -DisplayName "LAN Chess" -Direction Inbound -Protocol TCP -LocalPort 47800-47801 -Profile Private -Action Allow' }
+    # TCP 47800: chatting. UDP 47801: finding people on the network.
+    New-NetFirewallRule -DisplayName 'LAN Chess (chat, TCP 47800)' -Direction Inbound -Protocol TCP -LocalPort 47800 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
+    New-NetFirewallRule -DisplayName 'LAN Chess (find people, UDP 47801)' -Direction Inbound -Protocol UDP -LocalPort 47801 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
+  } else { Write-Host 'The first time you type vschat, Windows may ask about the firewall: allow Private networks, or others cannot find you.' }
 } catch { Write-Host 'Windows Firewall could not be configured. Allow LAN Chess on Private networks to chat.' }
 Write-Progress -Activity 'Installing LAN Chess' -Completed
 Write-Host 'Open a new cmd window and type vschat'

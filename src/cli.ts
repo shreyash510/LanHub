@@ -101,6 +101,14 @@ function attach(info: CliInfo): Promise<boolean> {
     socket.once('connect', () => {
       up = true;
       socket.setTimeout(0);
+      // An older LAN Chess runs (VS Code not reloaded yet): it would draw its old screen (it opened the first
+      // chat, so a typed "cls" went to a group). Don't join it; say what to do.
+      const older = olderHostNote(info, myVersion());
+      if (older) {
+        socket.destroy();
+        quit(older, 1);
+        return;
+      }
       send(socket, { t: 'hello', key: info.key, cols: stdout.columns, cwd: process.cwd() });
       rawOn();
       stdin.on('data', (d: string) => send(socket, { t: 'in', d }));
@@ -156,13 +164,29 @@ function myName(dataDir: string): string {
   return cleanName(os.userInfo().username);
 }
 
-async function standalone(dataDir: string, port: number) {
-  let version = '0.0.0';
+/** This vschat's own version (from its package.json). */
+function myVersion(): string {
   try {
-    version = String(JSON.parse(fs.readFileSync(path.join(extDir, 'package.json'), 'utf8')).version);
+    return String(JSON.parse(fs.readFileSync(path.join(extDir, 'package.json'), 'utf8')).version);
   } catch {
-    /* unknown */
+    return '0.0.0';
   }
+}
+
+/**
+ * vschat joins the LAN Chess that already runs, and that one draws the screen. When it is an older VS Code
+ * extension, the window shows the old behaviour and misses new commands: say so, instead of looking broken.
+ */
+function olderHostNote(info: CliInfo, mine: string): string | undefined {
+  if (info.v && compareVersions(info.v, mine) >= 0) return undefined;
+  const theirs = info.v ?? 'an older version';
+  return info.kind === 'vschat'
+    ? `Another vschat window runs LAN Chess ${theirs}, older than this vschat (${mine}).\r\nType /exit in that window, then type vschat again.`
+    : `VS Code runs LAN Chess ${theirs}, older than this vschat (${mine}).\r\nIn VS Code: install the new LAN Chess (.vsix) and Reload Window (or close VS Code), then type vschat again.`;
+}
+
+async function standalone(dataDir: string, port: number) {
+  const version = myVersion();
   const chat = new ChatNode({ dataDir, name: myName(dataDir), port, discoveryPort: port + 1, version });
   const error = await chat.start();
   if (error) {

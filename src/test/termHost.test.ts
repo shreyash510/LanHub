@@ -115,7 +115,9 @@ test('vschat connects to the running LAN Chess, chats and uses the / commands', 
   const cli = connect(info(a.dir));
   await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
   assert.match(cli.screen.text, /Microsoft Windows/);
-  assert.match(cli.screen.text, /no chat selected/);
+  // Starts like a real cmd: only the prompt, no chat and no history.
+  assert.doesNotMatch(cli.screen.text, /no chat selected|chat: Bhushan/);
+  assert.equal(info(a.dir).v, a.n.version, 'cli.json says which version draws the screen');
   assert.doesNotMatch(cli.screen.text, /you : hello from vs code/);
   cli.type('/chat\r');
   await until(() => cli.screen.text.includes('type the number'), 'chat picker');

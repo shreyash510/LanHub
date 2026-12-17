@@ -32,6 +32,8 @@ export interface CliInfo {
   pid: number;
   /** Where LAN Chess runs: in VS Code, or in a vschat window. */
   kind?: 'vscode' | 'vschat';
+  /** The LAN Chess version that runs the screen (missing before 0.20.16). vschat warns when it is older than itself. */
+  v?: string;
 }
 
 /** Who runs LAN Chess on this computer now (from cli.json), if it is still running. */
@@ -179,7 +181,7 @@ export class TermHost {
         this.server = server;
         try {
           fs.mkdirSync(this.dataDir, { recursive: true });
-          const info: CliInfo = { pipe: this.pipe, key: this.key, pid: process.pid, kind };
+          const info: CliInfo = { pipe: this.pipe, key: this.key, pid: process.pid, kind, v: this.chat.version };
           fs.writeFileSync(path.join(this.dataDir, CLI_FILE), JSON.stringify(info), { mode: 0o600 });
         } catch {
           // vschat will then start LAN Chess by itself, find the port taken, and say so

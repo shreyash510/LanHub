@@ -288,7 +288,10 @@ your normal cmd back.
 - **Recent and Saved** videos are the same in VS Code and in vschat.
 - **Setup:** with VS Code, the first start makes `vschat` and adds it to your PATH. Without VS Code, install the
   one-file setup below. **Open a new cmd window** after setup.
-- A vschat window starts with no chat selected. Type `/chat` to choose a chat, or `/youtube` or `/media` to open media.
+- A vschat window starts like a normal cmd window: only the prompt, no chat and no history. Type `/chat` to choose a
+  chat, `/media` or `/youtube` for media, `/help` for everything.
+- If VS Code (or another vschat window) runs an **older** LAN Chess, vschat does not join it (the old one would draw its
+  old screen). It says so and stops: install the new `.vsix` and Reload Window (or close VS Code), then type vschat again.
 - Turn it off with the setting `lanChess.vschat`. It is only for Windows.
 - Streaming works here too: `/stream`, `/stream start <name>`, `/listen 1`, `/leave`.
 - The Zone works with `/zone` and `/play chess|ttt|ludo|snake`; screen sharing works with `/share` and `/watch`.
