@@ -14,7 +14,6 @@ if (!fs.existsSync(keyFile)) {
 const data = fs.readFileSync(file);
 const hash = crypto.createHash('sha256').update(data).digest('hex');
 const sig = crypto.sign(null, Buffer.from(`${pkg.version}\n${hash}`), fs.readFileSync(keyFile)).toString('base64');
-fs.writeFileSync(file + '.sig', sig);
 const dir = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Code', 'User', 'globalStorage', 'turbosoft.vscode-chess', 'update');
 fs.mkdirSync(dir, { recursive: true });
 fs.copyFileSync(file, path.join(dir, 'setup.ps1'));
