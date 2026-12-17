@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { hasPathEntry } from './userPath';
 
 /** Where vschat.cmd is put (added to the user's PATH once). */
 export const vschatDir = () => path.join(os.homedir(), '.lanchess', 'bin');
@@ -46,8 +47,7 @@ export function installVschat(context: vscode.ExtensionContext, dataDir: string,
   }
 
   // VS Code's own terminals get it at once.
-  const inPath = (p = '') => p.toLowerCase().split(';').some((x) => x.replace(/\\+$/, '') === dir.toLowerCase());
-  if (!inPath(process.env.PATH)) context.environmentVariableCollection.append('PATH', ';' + dir);
+  if (!hasPathEntry(process.env.PATH, dir)) context.environmentVariableCollection.append('PATH', ';' + dir);
   else return; // already in the user's PATH
 
   // Every new cmd window: add the folder to the user's PATH (only this user, no admin needed). Keeps the

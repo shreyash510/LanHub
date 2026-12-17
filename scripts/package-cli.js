@@ -5,9 +5,6 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 
 const root = path.resolve(__dirname, '..');
-const pkg = require(path.join(root, 'package.json'));
-const dist = path.join(root, 'dist');
-fs.mkdirSync(dist, { recursive: true });
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -52,14 +49,24 @@ function walk(dir, prefix, out) {
     else if (ent.isFile() && !ent.name.endsWith('.map')) out.push([rel, fs.readFileSync(full)]);
   }
 }
-const files = [];
-walk(path.join(root, 'out'), 'out', files);
-walk(path.join(root, 'media'), 'media', files);
-files.push(['package.json', fs.readFileSync(path.join(root, 'package.json'))]);
-const payload = zip(files);
-const hash = crypto.createHash('sha256').update(payload).digest('hex');
-const template = fs.readFileSync(path.join(__dirname, 'setup-template.ps1'), 'ascii');
-const script = template.replace('@@VERSION@@', pkg.version).replace('@@SHA256@@', hash).replace('@@PAYLOAD@@', payload.toString('base64'));
-const output = path.join(dist, `lanchess-setup-${pkg.version}.ps1`);
-fs.writeFileSync(output, Buffer.from(script.replace(/\r?\n/g, '\r\n'), 'ascii'));
-console.log(`Built ${path.relative(root, output)} (${Math.ceil(fs.statSync(output).size / 1024)} KB, ${files.length} files)`);
+
+function build() {
+  const pkg = require(path.join(root, 'package.json'));
+  const dist = path.join(root, 'dist');
+  fs.mkdirSync(dist, { recursive: true });
+  const files = [];
+  walk(path.join(root, 'out'), 'out', files);
+  walk(path.join(root, 'media'), 'media', files);
+  files.push(['package.json', fs.readFileSync(path.join(root, 'package.json'))]);
+  const payload = zip(files);
+  const hash = crypto.createHash('sha256').update(payload).digest('hex');
+  const template = fs.readFileSync(path.join(__dirname, 'setup-template.ps1'), 'ascii');
+  const script = template.replace('@@VERSION@@', pkg.version).replace('@@SHA256@@', hash).replace('@@PAYLOAD@@', payload.toString('base64'));
+  const output = path.join(dist, `lanchess-setup-${pkg.version}.ps1`);
+  fs.writeFileSync(output, Buffer.from(script.replace(/\r?\n/g, '\r\n'), 'ascii'));
+  console.log(`Built ${path.relative(root, output)} (${Math.ceil(fs.statSync(output).size / 1024)} KB, ${files.length} files)`);
+  return output;
+}
+
+if (require.main === module) build();
+module.exports = { crc32, zip, build };

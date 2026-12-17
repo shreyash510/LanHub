@@ -286,12 +286,13 @@ your normal cmd back.
   (Start VS Code after that one is closed, or VS Code says "LAN Chess is running in a vschat window".)
 - **PIN lock:** if you set a PIN, vschat asks for it (`PIN: ****`). Locking LAN Chess in VS Code closes vschat windows.
 - **Recent and Saved** videos are the same in VS Code and in vschat.
-- **Setup:** nothing to install. The first time LAN Chess starts (0.20.0 or newer), it makes `vschat` and adds it to
-  your PATH. **Open a new cmd window** after that (old windows don't see it yet). Terminals inside VS Code have it
-  at once. It uses VS Code's own program, so VS Code must stay installed.
+- **Setup:** with VS Code, the first start makes `vschat` and adds it to your PATH. Without VS Code, install the
+  one-file setup below. **Open a new cmd window** after setup.
 - Turn it off with the setting `lanChess.vschat`. It is only for Windows.
 - Streaming works here too: `/stream`, `/stream start <name>`, `/listen 1`, `/leave`.
-- Not here: screen sharing and the Zone (use VS Code for those).
+- The Zone works with `/zone` and `/play chess|ttt|ludo|snake`; screen sharing works with `/share` and `/watch`.
+- `/name`, `/profile`, `/notify`, `/pin`, `/group`, `/reply`, `/edit`, `/del`, `/react`, `/send`, `/files` and `/get`
+  manage your profile, groups, messages and files from the same screen.
 
 ## Separate window (move it anywhere, see-through)
 
@@ -395,11 +396,36 @@ code --install-extension vscode-chess-<version>.vsix --force
 
 After that, new versions come through **Updates from a colleague**.
 
+## Install without VS Code (one .ps1 file)
+
+Copy `dist/lanchess-setup-<version>.ps1` to the Windows computer. In PowerShell, run:
+
+```
+powershell -ExecutionPolicy Bypass -File .\lanchess-setup-<version>.ps1
+```
+
+It installs for your Windows user, checks the embedded app and Electron download, and adds `vschat` to your user
+PATH. No administrator account is needed. Open a new cmd window and type `vschat`.
+
+LAN Chess uses the VS Code global storage folder when it exists, so chats, name and PIN stay with that copy. Otherwise
+it keeps them in `%APPDATA%\LanChess`. If Windows asks about the firewall, allow Private networks so people on your
+LAN can find you. The setup can print an administrator command to add the optional Private network firewall rule.
+
+Run the same file again to repair or upgrade. To remove the app and keep chats, run:
+
+```
+powershell -ExecutionPolicy Bypass -File .\lanchess-setup-<version>.ps1 -Uninstall
+```
+
+Add `-RemoveData` only if you also want to remove chats and settings.
+
 ## For the developer
 
 - `npm test`: builds and runs the tests in `src/test/`.
 - `npm run package`: builds `dist/vscode-chess-<version>.vsix`, **signs** it, and shares it from this computer as
   an update. Change `version` in `package.json` first.
+- `npm run package:cli`: builds the single PowerShell setup in `dist/` and signs it for standalone colleague updates
+  when the signing key is available.
 - The signing key is `%USERPROFILE%\.lanchess\update-signing-key.pem`. **Keep it safe and never put it in the
   repo.** If it is lost, make a new key pair (and update `src/updateKey.ts`); everyone then installs one build by hand.
 

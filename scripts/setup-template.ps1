@@ -12,7 +12,7 @@ $ifGlobalStoreExists = Test-Path $GlobalStore
 if ($ifGlobalStoreExists) { $DataDir = $GlobalStore }
 $ElectronVersion = '45.5.0'
 $ElectronArch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
-$ElectronDir = Join-Path $env:LOCALAPPDATA "LanChess\electron\electron-v45.5.0-win32-$ElectronArch"
+$ElectronDir = Join-Path $DataDir "electron\electron-v45.5.0-win32-$ElectronArch"
 
 function Send-EnvironmentChange {
   Add-Type -Namespace Native -Name Env -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Auto, SetLastError=true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);'
@@ -68,18 +68,18 @@ if (-not (Test-Path (Join-Path $ElectronDir 'electron.exe'))) {
   $arch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
   $asset = "electron-v$ElectronVersion-win32-$arch.zip"
   $base = "https://github.com/electron/electron/releases/download/v$ElectronVersion"
-  $cache = Join-Path $env:LOCALAPPDATA "LanChess\downloads\$asset"
+  $cache = Join-Path $DataDir "electron\downloads\$asset"
   New-Item -ItemType Directory -Force -Path (Split-Path $cache) | Out-Null
   if (-not (Test-Path $cache)) {
     Write-Progress -Activity 'Installing LAN Chess' -Status 'Downloading Electron checksums' -PercentComplete 30
-    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing
+    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing -TimeoutSec 300
     $line = Get-Content ($cache + '.sums') | Where-Object { $_ -match ('^[a-f0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
     if (-not $line) { throw 'Electron checksum was not published for this build.' }
     $expectedElectron = ($line -split '\s+')[0]
     Write-Progress -Activity 'Installing LAN Chess' -Status 'Downloading Electron' -PercentComplete 50
-    Invoke-WebRequest -Uri "$base/$asset" -OutFile $cache -UseBasicParsing
+    Invoke-WebRequest -Uri "$base/$asset" -OutFile $cache -UseBasicParsing -TimeoutSec 300
   } else {
-    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing
+    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing -TimeoutSec 300
     $line = Get-Content ($cache + '.sums') | Where-Object { $_ -match ('^[a-f0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
     if (-not $line) { throw 'Electron checksum was not published for this build.' }
     $expectedElectron = ($line -split '\s+')[0]
