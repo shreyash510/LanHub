@@ -81,6 +81,7 @@ In a chat, other text is a message. A mistyped command is **never** sent to anyo
 | `/pause` · `/resume` · `/stop` · `/next` · `/skip` · `/now` · `/save` | Control the music. `/video` shows it, `/sound` hides it, `/forward` `/rewind` jump 10 s. |
 | `/stream` | **Sound rooms**, numbered: pick one to listen, or open your own. `/leave` stops, `/volume 60`. |
 | `/game` | **Games**, numbered: join a colleague's game, or start chess, tic-tac-toe, Ludo or Snake. |
+| `/rooms` · `/leave` | All game rooms on the network, numbered (join, watch, or open yours) · leave the game room you are in. |
 | `/share` · `/watch` | **Screen sharing**: share yours (pick people by number), or watch someone's. |
 | `/settings` | Your name, PIN (typed twice, hidden), notifications. |
 | `/cls` · `/help` · `/exit` | Clear the screen, what you can type, close. |

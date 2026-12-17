@@ -260,6 +260,18 @@ test('cmd Zone lists rooms, joins by name, draws a board, and plays tic-tac-toe'
   await until(() => a.n.zoneState().room?.board[4] === 'X', 'move sent');
   cli.type('5\r');
   await until(() => cli.screen.text.includes('not your turn yet') || cli.screen.text.includes('5 is taken'), 'no second move');
+  // Under the board: how to see the rooms and how to leave.
+  assert.match(cli.screen.text, /\/rooms other rooms  ·  \/leave this room/);
+  // /rooms: the rooms, numbered; the one I am in is marked, and leaving is in the list.
+  cli.type('/rooms\r');
+  await until(() => cli.screen.text.includes('game rooms on the network:'), 'rooms list');
+  assert.match(cli.screen.text, /Bhushan's Tic-tac-toe +playing: .*open the board  <- you are here/);
+  assert.match(cli.screen.text, /2\. Leave my game room/);
+  // /leave in a game leaves the room.
+  cli.type('/leave\r');
+  await until(() => cli.screen.text.includes('you left the Tic-tac-toe room'), 'left');
+  await until(() => !a.n.zoneState().room, 'out of the room');
+  assert.match(cli.screen.text, /\(chat\) C:\\work>/);
   cli.type('/exit\r');
   await until(() => cli.screen.closed && host.count === 0, 'closed');
 });

@@ -71,6 +71,8 @@ const clock = (sec?: number) => {
 };
 const size = (bytes: number) =>
   bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+/** A color code like ESC[2m (made from char 27, so this file has no hidden characters). */
+const COLOR_CODE = new RegExp(String.fromCharCode(27) + '[[][0-9;]*m', 'g');
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo', snake: 'Snake' };
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -103,6 +105,8 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/leave', '', 'stop listening', 'rooms'],
   ['/volume', '[0-100]', 'how loud a sound room plays', 'rooms'],
   ['/game', '[number]', 'games: chess, tic-tac-toe, Ludo, Snake', 'games'],
+  ['/rooms', '[number]', 'all game rooms on the network: join or watch one', 'games'],
+  ['/leave', '', 'leave the game room (outside a game: stop listening)', 'games'],
   ['/share', '', 'share your screen, or see who shares', 'share'],
   ['/watch', '[number|name]', 'watch a shared screen', 'share'],
   ['/settings', '', 'your name, PIN, notifications', 'you'],
@@ -263,9 +267,9 @@ export class TermCore {
     return '/chat to start  ·  /media for music  ·  /game  ·  /help';
   }
 
-  /** Rows a printed text takes on the screen. */
+  /** Rows a printed text takes on the screen (color codes take no room). */
   private rows(text: string) {
-    return Math.max(1, Math.ceil(width(text) / this.cols));
+    return Math.max(1, Math.ceil(width(text.replace(COLOR_CODE, '')) / this.cols));
   }
 
   /**
@@ -775,9 +779,14 @@ export class TermCore {
         const saved = await media.toggleSaveCurrent();
         return this.print([saved === undefined ? '  nothing is playing' : saved ? '  saved  ·  it shows in /media' : '  removed from saved']);
       }
+      case 'rooms':
+        return this.roomsCommand(arg);
+      case 'leave':
+        // In a game (or with a game open), /leave leaves the game room; otherwise it stops sound-room listening.
+        if (this.mode === 'game' || (this.chat.zoneState().room && !this.hooks.stream?.()?.state().listen)) return this.gameCommand('leave');
+        return this.streamCommand(word, arg);
       case 'stream':
       case 'listen':
-      case 'leave':
       case 'volume':
         return this.streamCommand(word, arg);
     }
@@ -1132,12 +1141,15 @@ export class TermCore {
     const z = this.chat.zoneState();
     const me = this.chat.me.id;
     const [w1, w2] = arg.toLowerCase().split(/\s+/);
-    if (z.room && ['leave', 'quit'].includes(w1)) {
+    if (['leave', 'quit', 'exit'].includes(w1)) {
+      if (!z.room) return this.print(['  you are not in a game room  ·  /rooms shows them']);
+      const name = GAME_NAME[z.room.game];
       void this.chat.zoneAct({ a: 'leave' });
       this.mode = 'chat';
       this.liveRows = 0;
-      return this.print(['  you left the game']);
+      return this.print([`  you left the ${name} room  ·  /rooms shows the others  ·  /game starts a new one`]);
     }
+    if (w1 === 'rooms') return this.roomsCommand(w2 ?? '');
     if (z.room && ['again', 'resign', 'draw'].includes(w1)) return this.gameInput(w1);
     const game = (w1 === 'tic-tac-toe' ? 'ttt' : w1) as GameId;
     if (['chess', 'ttt', 'ludo', 'snake'].includes(game)) {
@@ -1246,13 +1258,16 @@ export class TermCore {
     if (!force && room.game === 'snake' && Date.now() - this.zoneDrawn < 200) return;
     this.zoneSig = sig;
     this.zoneDrawn = Date.now();
-    this.print([...this.board(room), ...(z.note ? [`  ${clean(z.note)}`] : [])], true);
+    this.print(
+      [...this.board(room), ...(z.note ? [`  ${clean(z.note)}`] : []), dim('  /rooms other rooms  ·  /leave this room  ·  /chat back to chat (the game goes on)')],
+      true
+    );
   }
 
   private board(room: RoomView): string[] {
     const seat = this.mySeat(room) ?? -1;
     const who = (s?: { name: string }) => (s ? clean(s.name) : 'waiting…');
-    const result = room.result ? [`  ${clean(room.result.text)}  ·  type again for a new game, or /game leave`] : [];
+    const result = room.result ? [`  ${clean(room.result.text)}  ·  type again for a new game`] : [];
     if (room.game === 'chess') {
       const flip = seat === 1;
       const rows: string[] = [];
@@ -1333,12 +1348,43 @@ export class TermCore {
     ];
   }
 
+  /**
+   * /rooms: every game room on the network, numbered: typing the number joins it (a free seat) or watches it
+   * (when it is full). My own room and the one I am in are marked; leaving is in the list too.
+   */
+  private roomsCommand(arg: string): unknown {
+    const z = this.chat.zoneState();
+    const me = this.chat.me.id;
+    const here = z.room?.id;
+    const status = (r: (typeof z.rooms)[number]) =>
+      r.state === 'playing' ? `playing: ${r.players.map(clean).join(' vs ')}` : r.state === 'over' ? 'game over' : `waiting${r.players.length ? ` (${r.players.map(clean).join(', ')})` : ''}`;
+    const items = [
+      ...z.rooms.map((r) => {
+        const mine = r.owner === me;
+        const inIt = r.id === here;
+        const what = inIt ? 'open the board' : r.open ? 'join' : 'watch';
+        return {
+          label: `${fit(`${clean(this.chat.nameOf(r.owner))}'s ${GAME_NAME[r.game]}`, 26)} ${fit(status(r), 30)} ${what}${inIt ? '  <- you are here' : mine ? '  (yours)' : ''}`,
+          run: () => (inIt ? this.openBoard() : this.joinRoom(r.id)),
+        };
+      }),
+      ...(here ? [{ label: 'Leave my game room', run: () => this.gameCommand('leave') }] : []),
+      { label: 'Start a new game', run: () => this.gameCommand('new') },
+    ];
+    if (/^\d+$/.test(arg)) {
+      const item = items[Number(arg) - 1];
+      return item ? item.run() : this.print([`  no number ${arg}. /rooms shows the list`]);
+    }
+    this.liveRows = 0;
+    this.showMenu([z.rooms.length ? '  game rooms on the network:' : '  no game rooms right now.'], { items, placeholder: 'type a number to join, watch or leave' });
+  }
+
   /** What to type in the game that is showing. */
   private gameHint(): string {
     const room = this.chat.zoneState().room;
     if (!room) return '/game';
-    if (room.result || room.state === 'over') return 'type again for a new game  ·  /game leave  ·  /chat';
-    if (room.state === 'waiting') return 'waiting for players  ·  /chat to chat meanwhile';
+    if (room.result || room.state === 'over') return 'type again for a new game  ·  /leave  ·  /rooms';
+    if (room.state === 'waiting') return 'waiting for players  ·  /rooms  ·  /leave  ·  /chat';
     if (room.game === 'snake') return 'arrow keys steer  ·  /chat to chat';
     if (!this.myTurn(room)) return 'wait for your turn  ·  /chat to chat meanwhile';
     if (room.game === 'chess') return 'your move, like e2e4  ·  resign  ·  draw';
