@@ -32,6 +32,13 @@ export function installVschat(context: vscode.ExtensionContext, dataDir: string,
   const file = path.join(dir, 'vschat.cmd');
   try {
     fs.mkdirSync(dir, { recursive: true });
+    // A standalone setup may have installed a newer app than this VS Code extension.
+    // Keep its Electron-based command until the extension catches up.
+    if (fs.existsSync(file)) {
+      const existing = fs.readFileSync(file, 'utf8');
+      const match = /^rem LANCHESS_STANDALONE_VERSION=(\d+\.\d+\.\d+)\s*$/im.exec(existing);
+      if (match && compareVersion(match[1], String(JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'package.json'), 'utf8')).version)) > 0) return;
+    }
     if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) fs.writeFileSync(file, text);
   } catch (e) {
     log(`could not write vschat.cmd: ${(e as Error).message}`);
@@ -59,4 +66,10 @@ New-ItemProperty -Path $k -Name Path -Value $new -PropertyType $kind -Force | Ou
   execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { windowsHide: true }, (err) => {
     if (err) log(`could not add vschat to PATH: ${err.message}`);
   });
+}
+
+function compareVersion(a: string, b: string) {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
 }

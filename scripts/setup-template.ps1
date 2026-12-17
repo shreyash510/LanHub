@@ -8,6 +8,8 @@ $VersionDir = Join-Path $InstallRoot $Version
 $BinDir = Join-Path $env:USERPROFILE '.lanchess\bin'
 $DataDir = Join-Path $env:APPDATA 'LanChess'
 $GlobalStore = Join-Path $env:APPDATA 'Code\User\globalStorage\turbosoft.vscode-chess'
+$ifGlobalStoreExists = Test-Path $GlobalStore
+if ($ifGlobalStoreExists) { $DataDir = $GlobalStore }
 $ElectronVersion = '45.5.0'
 $ElectronArch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
 $ElectronDir = Join-Path $env:LOCALAPPDATA "LanChess\electron\electron-v45.5.0-win32-$ElectronArch"
@@ -32,7 +34,7 @@ function Write-Commands {
   $electron = Join-Path $ElectronDir 'electron.exe'
   $cli = Join-Path $VersionDir 'out\cli.js'
   $data = $DataDir
-  $v = "@echo off`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %*`r`n"
+  $v = "@echo off`r`nrem LANCHESS_STANDALONE_VERSION=$Version`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %*`r`n"
   [IO.File]::WriteAllText((Join-Path $BinDir 'vschat.cmd'), $v, [Text.Encoding]::ASCII)
   $l = "@echo off`r`ncall `"%~dp0vschat.cmd`" %*`r`n"
   [IO.File]::WriteAllText((Join-Path $BinDir 'lanchess.cmd'), $l, [Text.Encoding]::ASCII)
@@ -88,7 +90,6 @@ if (-not (Test-Path (Join-Path $ElectronDir 'electron.exe'))) {
   Expand-Archive -LiteralPath $cache -DestinationPath $ElectronDir -Force
 }
 
-if (Test-Path $GlobalStore) { $DataDir = $GlobalStore }
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 Write-Commands
 Update-UserPath $true
