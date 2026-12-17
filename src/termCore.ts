@@ -74,7 +74,7 @@ const size = (bytes: number) =>
 /** A color code like ESC[2m (made from char 27, so this file has no hidden characters). */
 const COLOR_CODE = new RegExp(String.fromCharCode(27) + '[[][0-9;]*m', 'g');
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
-const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo', snake: 'Snake' };
+const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo', snake: 'Snake', tanks: 'Tank Battle' };
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
 type Section = 'chat' | 'media' | 'rooms' | 'games' | 'share' | 'you';
@@ -436,6 +436,11 @@ export class TermCore {
       void this.chat.zoneAct({ a: 'turn', d });
       return;
     }
+    // Tank Battle: ← and → drive on my turn (when nothing is typed).
+    if (this.mode === 'game' && room?.game === 'tanks' && !this.line.length && (k === 'C' || k === 'D') && !seq.includes(';') && this.myTurn(room)) {
+      void this.chat.zoneAct({ a: 'drive', d: k === 'D' ? -1 : 1 });
+      return;
+    }
     if (k === 'A' && this.past.length) {
       this.pastAt = this.pastAt < 0 ? this.past.length - 1 : Math.max(0, this.pastAt - 1);
       this.setLine(this.past[this.pastAt]);
@@ -723,7 +728,7 @@ export class TermCore {
         return;
       case 'play': {
         const [gameWord] = arg.toLowerCase().split(/\s+/);
-        if (['chess', 'ttt', 'ludo', 'snake', 'tic-tac-toe'].includes(gameWord)) return this.gameCommand(arg);
+        if (['chess', 'ttt', 'ludo', 'snake', 'tanks', 'tank', 'tic-tac-toe'].includes(gameWord)) return this.gameCommand(arg);
         if (!arg) {
           media.control('resume');
           return this.print(['  playing']);
@@ -1155,8 +1160,8 @@ export class TermCore {
     }
     if (w1 === 'rooms') return this.roomsCommand(w2 ?? '');
     if (z.room && ['again', 'resign', 'draw'].includes(w1)) return this.gameInput(w1);
-    const game = (w1 === 'tic-tac-toe' ? 'ttt' : w1) as GameId;
-    if (['chess', 'ttt', 'ludo', 'snake'].includes(game)) {
+    const game = (w1 === 'tic-tac-toe' ? 'ttt' : w1 === 'tank' ? 'tanks' : w1) as GameId;
+    if (['chess', 'ttt', 'ludo', 'snake', 'tanks'].includes(game)) {
       const name = (w2 ?? '').replace(/^@/, '');
       if (name) {
         const person = this.chat.contacts().find((p) => p.name.toLowerCase() === name || p.name.toLowerCase().startsWith(name));
@@ -1172,7 +1177,7 @@ export class TermCore {
         label: `Join ${clean(this.chat.nameOf(r.owner))}'s ${GAME_NAME[r.game]} (${r.players.length ? r.players.map(clean).join(', ') : 'waiting'})`,
         run: () => this.joinRoom(r.id),
       })),
-      ...(['chess', 'ttt', 'ludo', 'snake'] as GameId[]).flatMap((g) => [
+      ...(['chess', 'ttt', 'ludo', 'snake', 'tanks'] as GameId[]).flatMap((g) => [
         { label: `New ${GAME_NAME[g]} game`, run: () => this.newGame(g) },
         { label: `Play ${GAME_NAME[g]} with the bot`, run: () => this.newGame(g, true) },
       ]),
@@ -1200,7 +1205,7 @@ export class TermCore {
       } else this.print([`  new ${GAME_NAME[game]} game: colleagues see it in /game and can join.  ·  /bot plays the bot instead`]);
       this.openBoard();
     };
-    if (game === 'ludo' || game === 'snake') {
+    if (game === 'ludo' || game === 'snake' || game === 'tanks') {
       return this.showMenu([withBot ? `  ${GAME_NAME[game]}: how many bots?` : `  ${GAME_NAME[game]}: how many players?`], {
         items: [2, 3, 4].map((n) => ({ label: withBot ? `${n - 1} bot${n > 2 ? 's' : ''}` : `${n} players`, run: () => start(n) })),
         placeholder: 'type a number',
@@ -1213,9 +1218,10 @@ export class TermCore {
   private async botCommand(arg: string) {
     const room = this.chat.zoneState().room;
     if (!room) {
-      const game = (arg.toLowerCase() === 'tic-tac-toe' ? 'ttt' : arg.toLowerCase()) as GameId;
-      if (['chess', 'ttt', 'ludo', 'snake'].includes(game)) return this.newGame(game, true);
-      const games = ['chess', 'ttt', 'ludo', 'snake'] as GameId[];
+      const word = arg.toLowerCase();
+      const game = (word === 'tic-tac-toe' ? 'ttt' : word === 'tank' ? 'tanks' : word) as GameId;
+      if (['chess', 'ttt', 'ludo', 'snake', 'tanks'].includes(game)) return this.newGame(game, true);
+      const games = ['chess', 'ttt', 'ludo', 'snake', 'tanks'] as GameId[];
       return this.showMenu(['  play which game against the bot?'], {
         items: games.map((g) => ({ label: GAME_NAME[g], run: () => this.newGame(g, true) })),
         placeholder: 'type a number',
@@ -1251,6 +1257,7 @@ export class TermCore {
     const me = this.chat.me.id;
     if (room.game === 'ludo') return room.ludo?.seats.findIndex((s) => s?.id === me);
     if (room.game === 'snake') return room.snake?.seats.findIndex((s) => s?.id === me);
+    if (room.game === 'tanks') return room.tank?.seats.findIndex((s) => s?.id === me);
     return room.w?.id === me ? 0 : room.b?.id === me ? 1 : -1;
   }
 
@@ -1259,6 +1266,7 @@ export class TermCore {
     const me = this.chat.me.id;
     if (room.game === 'ludo') return room.ludo?.seats[room.ludo.turn]?.id === me;
     if (room.game === 'snake') return false;
+    if (room.game === 'tanks') return !!room.tank && room.tank.seats[room.tank.turn]?.id === me;
     return room[room.turn]?.id === me;
   }
 
@@ -1280,7 +1288,7 @@ export class TermCore {
       this.turnTold = turn;
       return;
     }
-    const sig = JSON.stringify([room.state, room.moves.length, room.turn, room.board, room.ludo, room.snake, room.result, room.w?.id, room.b?.id, z.note]);
+    const sig = JSON.stringify([room.state, room.moves.length, room.turn, room.board, room.ludo, room.snake, room.tank && { ...room.tank, turnLeft: 0 }, room.result, room.w?.id, room.b?.id, z.note]);
     if (!force && sig === this.zoneSig) return;
     // Snake moves many times a second: draw at most 5 times a second.
     if (!force && room.game === 'snake' && Date.now() - this.zoneDrawn < 200) return;
@@ -1292,10 +1300,62 @@ export class TermCore {
     );
   }
 
+  /**
+   * Tank Battle as text: the hills (▓), the tanks as their numbers, the last shell's way (·) and where it
+   * exploded (*). Above: the tanks with their health and the wind; below: whose turn and what to type.
+   */
+  private tankBoard(room: RoomView, seat: number): string[] {
+    const tk = room.tank;
+    if (!tk) return ['  Tank Battle'];
+    const w = tk.w;
+    const h = tk.h;
+    const grid = Array.from({ length: h }, () => Array.from({ length: w }, () => ' '));
+    const put = (x: number, y: number, c: string) => {
+      const cx = Math.round(x);
+      const cy = Math.round(y);
+      if (cx >= 0 && cx < w && cy >= 0 && cy < h) grid[h - 1 - cy][cx] = c;
+    };
+    tk.ground.forEach((g, x) => {
+      for (let y = 0; y < g; y++) put(x, y, '▓');
+    });
+    const p = tk.last?.path ?? [];
+    for (let i = 0; i + 1 < p.length; i += 2) put(p[i], p[i + 1], '·');
+    if (tk.last?.boom) put(tk.last.boom[0], tk.last.boom[1], '*');
+    tk.tanks.forEach((t, i) => {
+      if (t?.alive) put(t.x, tk.ground[t.x] ?? 0, String(i + 1));
+    });
+    const windText = tk.wind === 0 ? 'no wind' : `wind ${tk.wind > 0 ? '→' : '←'} ${Math.abs(tk.wind)}`;
+    const players = tk.seats
+      .map((s, i) => {
+        const t = tk.tanks[i];
+        if (!s) return '';
+        const hp = t ? (t.alive ? `${t.hp} hp` : 'out') : '';
+        return `${i + 1} ${clean(s.name)}${i === seat ? ' (you)' : ''}: ${hp}`;
+      })
+      .filter(Boolean)
+      .join('   ');
+    const turn = tk.seats[tk.turn];
+    const mine = tk.tanks[seat];
+    const lines = [
+      `  Tank Battle  ·  ${players}  ·  ${windText}`,
+      `  ┌${'─'.repeat(w)}┐`,
+      ...grid.map((row) => `  │${row.join('')}│`),
+      `  └${'─'.repeat(w)}┘`,
+    ];
+    if (room.state === 'waiting') lines.push('  waiting for players…');
+    if (room.state === 'playing') {
+      if (turn?.id === this.chat.me.id && mine?.alive)
+        lines.push(`  your turn (tank ${seat + 1}): type angle and power, like ${mine.angle} ${mine.power}  ·  angle 0-180 (90 = up, less = right)  ·  left/right drives (${tk.fuel} left)`);
+      else lines.push(`  ${clean(turn?.name ?? '')}'s turn (tank ${tk.turn + 1})`);
+    }
+    return lines;
+  }
+
   private board(room: RoomView): string[] {
     const seat = this.mySeat(room) ?? -1;
     const who = (s?: { name: string }) => (s ? clean(s.name) : 'waiting…');
     const result = room.result ? [`  ${clean(room.result.text)}  ·  type again for a new game`] : [];
+    if (room.game === 'tanks') return [...this.tankBoard(room, seat), ...result];
     if (room.game === 'chess') {
       const flip = seat === 1;
       const rows: string[] = [];
@@ -1414,6 +1474,7 @@ export class TermCore {
     if (room.result || room.state === 'over') return 'type again for a new game  ·  /leave  ·  /rooms';
     if (room.state === 'waiting') return 'waiting for players  ·  /bot plays the bot now  ·  /leave';
     if (room.game === 'snake') return 'arrow keys steer  ·  /chat to chat';
+    if (room.game === 'tanks') return this.myTurn(room) ? 'angle and power, like 45 70  ·  left / right to drive' : 'wait for your turn  ·  /chat to chat meanwhile';
     if (!this.myTurn(room)) return 'wait for your turn  ·  /chat to chat meanwhile';
     if (room.game === 'chess') return 'your move, like e2e4  ·  resign  ·  draw';
     if (room.game === 'ttt') return 'type a free number 1-9';
@@ -1436,6 +1497,27 @@ export class TermCore {
       const d = ({ up: 'u', down: 'd', left: 'l', right: 'r' } as const)[t as 'up'];
       if (d) return this.chat.zoneAct({ a: 'turn', d });
       return this.print(['  steer with the arrow keys']);
+    }
+    if (room.game === 'tanks') {
+      const tk = room.tank;
+      const seat = this.mySeat(room) ?? -1;
+      const me = tk?.tanks[seat];
+      if (room.state !== 'playing') return this.print([`  ${this.gameHint()}`]);
+      if (!tk || !me?.alive) return this.print(['  your tank is out: you are watching now']);
+      if (!this.myTurn(room)) return this.print(['  not your turn yet']);
+      if (/^(l|left|r|right)$/.test(t)) {
+        if (!tk.fuel) return this.print(['  no fuel left this turn: fire now']);
+        return this.chat.zoneAct({ a: 'drive', d: t.startsWith('l') ? -1 : 1 });
+      }
+      const shot = /^(?:fire\s*)?(\d{1,3})[\s,]+(\d{1,3})$/.exec(t);
+      if (shot || t === 'fire' || t === 'f') {
+        const angle = shot ? Number(shot[1]) : me.angle;
+        const power = shot ? Number(shot[2]) : me.power;
+        if (angle > 180) return this.print(['  the angle is 0 to 180 (90 = straight up, less than 90 = to the right)']);
+        if (power < 1 || power > 100) return this.print(['  the power is 1 to 100']);
+        return this.chat.zoneAct({ a: 'fire', angle, power });
+      }
+      return this.print([`  type angle and power, like ${me.angle} ${me.power}  ·  left / right to drive  ·  fire repeats your last shot`]);
     }
     if (room.state !== 'playing') return this.print([`  ${this.gameHint()}`]);
     if (!this.myTurn(room)) return this.print(['  not your turn yet']);

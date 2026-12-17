@@ -122,6 +122,12 @@ export const ZONE_CSS = /* css */ `
   #zSPad { flex: none; display: grid; grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(2, 26px); gap: 3px;
            justify-content: center; padding: 2px 0 4px; }
   #zSPad button { padding: 0; font-size: 13px; }
+  #zKBoard { flex: none; align-self: center; display: block; width: 100%; aspect-ratio: 3 / 1;
+             border: 1px solid var(--line); border-radius: 4px; margin: 4px 0; background: color-mix(in srgb, var(--ink) 4%, var(--paper)); }
+  #zKCtl { flex: none; display: grid; grid-template-columns: auto 1fr 34px; gap: 4px 8px; align-items: center; padding: 2px 0 4px; font-size: 12px; }
+  #zKCtl input[type=range] { width: 100%; }
+  #zKCtl .row { grid-column: 1 / -1; display: flex; gap: 6px; justify-content: center; }
+  #zKCtl .row button { min-width: 44px; }
   #zSCount { font-size: 18px; font-weight: 700; margin-left: 6px; }
   #zLTimer { margin-left: 6px; opacity: .75; font-variant-numeric: tabular-nums; }
   #zLTimer.low { opacity: 1; font-weight: 700; }
@@ -181,6 +187,16 @@ export const ZONE_HTML = /* html */ `
         <span></span><button class="secondary" data-d="u" title="Up (↑ or W)">▲</button><span></span>
         <button class="secondary" data-d="l" title="Left (← or A)">◀</button><button class="secondary" data-d="d" title="Down (↓ or S)">▼</button><button class="secondary" data-d="r" title="Right (→ or D)">▶</button>
       </div>
+      <canvas id="zKBoard" class="hidden" width="600" height="200" aria-label="Tank Battle field"></canvas>
+      <div id="zKCtl" class="hidden">
+        <label for="zKAngle">Angle</label><input id="zKAngle" type="range" min="0" max="180" value="45"><span id="zKAngleV">45°</span>
+        <label for="zKPower">Power</label><input id="zKPower" type="range" min="1" max="100" value="60"><span id="zKPowerV">60</span>
+        <div class="row">
+          <button id="zKLeft" class="secondary" title="Drive left (←)">◀</button>
+          <button id="zKFire" class="secondary main" title="Fire (Space)">💥 Fire</button>
+          <button id="zKRight" class="secondary" title="Drive right (→)">▶</button>
+        </div>
+      </div>
       <div id="zPromo" class="hidden"></div>
       <div id="zBottom" class="zseat"></div>
       <div id="zMoves"></div>
@@ -219,6 +235,8 @@ export const ZONE_JS = String.raw`
       sides: [['random', 'Any color'], ['0', 'Red'], ['1', 'Green'], ['2', 'Yellow'], ['3', 'Blue']] },
     { id: 'snake', name: 'Snake', icon: '\u{1F40D}', about: '2 to 4 players · all at once · last snake wins',
       sides: [['random', 'Any color'], ['0', 'Red'], ['1', 'Green'], ['2', 'Yellow'], ['3', 'Blue']] },
+    { id: 'tanks', name: 'Tank Battle', icon: '💥', about: '2 to 4 players · drive, aim, fire · last tank wins',
+      sides: [['random', 'Any tank'], ['0', 'Red tank'], ['1', 'Green tank'], ['2', 'Yellow tank'], ['3', 'Blue tank']] },
   ];
   /** The color / mark choices of the picked game. */
   function zSides() {
@@ -233,7 +251,7 @@ export const ZONE_JS = String.raw`
     }
     if ([...sel.options].some((o) => o.value === was)) sel.value = was;
     sel.title = g.id === 'ttt' ? 'Your mark' : 'Your pieces';
-    $('zPlayers').classList.toggle('hidden', g.id !== 'ludo' && g.id !== 'snake');
+    $('zPlayers').classList.toggle('hidden', g.id !== 'ludo' && g.id !== 'snake' && g.id !== 'tanks');
   }
   let zGameFilter = 'chess'; // rooms list shows this game
   /** The board shows only after "Open", "Join", "Watch" or "Create room"; the Zone always opens on the lobby. */
@@ -266,12 +284,12 @@ export const ZONE_JS = String.raw`
     zWantBoard = !!nav.board; // if the room is still on its way, open it when it comes
     renderZone();
   }
-  const zColor = (r) => (r.ludo || r.snake) ? (zLudoSeat(r) >= 0 ? 'p' : null)
+  const zColor = (r) => (r.ludo || r.snake || r.tank) ? (zLudoSeat(r) >= 0 ? 'p' : null)
     : (r.w && r.w.id === state.me.id ? 'w' : r.b && r.b.id === state.me.id ? 'b' : null);
   /** Am I playing a game that is going on right now? */
   const zPlaying = (r) => !!r && r.state === 'playing' && !!zColor(r);
   /** My seat in a Ludo room (0 Red … 3 Blue), or -1. */
-  const zLudoSeat = (r) => { const g = r.ludo || r.snake; return g ? g.seats.findIndex((x) => x && x.id === state.me.id) : -1; };
+  const zLudoSeat = (r) => { const g = r.ludo || r.snake || r.tank; return g ? g.seats.findIndex((x) => x && x.id === state.me.id) : -1; };
   const zSquareName = (i) => 'abcdefgh'[i % 8] + (8 - (i >> 3));
 
   // The 64 squares are made once, so dragging a piece is never interrupted.
@@ -360,15 +378,18 @@ export const ZONE_JS = String.raw`
       (r.watchers.length ? (me ? '' : ' · ') + 'Watching: ' + r.watchers.join(', ') : '');
     $('zLeave').textContent = zAsk === 'leave' ? 'Sure? Leave' : 'Leave';
 
-    const ludo = !!r.ludo, snake = !!r.snake;
+    const ludo = !!r.ludo, snake = !!r.snake, tank = !!r.tank;
     $('zLBoard').classList.toggle('hidden', !ludo);
     $('zSBoard').classList.toggle('hidden', !snake);
     $('zSPad').classList.toggle('hidden', !snake);
-    $('zLPlayers').classList.toggle('hidden', !ludo && !snake);
-    $('zTop').classList.toggle('hidden', ludo || snake);
-    $('zBottom').classList.toggle('hidden', ludo || snake);
-    $('zMoves').classList.toggle('hidden', ludo || snake);
-    if (snake) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderSnake(r); }
+    $('zKBoard').classList.toggle('hidden', !tank);
+    $('zKCtl').classList.toggle('hidden', !tank);
+    $('zLPlayers').classList.toggle('hidden', !ludo && !snake && !tank);
+    $('zTop').classList.toggle('hidden', ludo || snake || tank);
+    $('zBottom').classList.toggle('hidden', ludo || snake || tank);
+    $('zMoves').classList.toggle('hidden', ludo || snake || tank);
+    if (tank) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderTank(r); }
+    else if (snake) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderSnake(r); }
     else if (ludo) { $('zBoard').classList.add('hidden'); $('zTBoard').classList.add('hidden'); $('zPromo').classList.add('hidden'); renderLudo(r); }
     else {
     zSeat($('zTop'), r, me === 'b' ? 'w' : 'b');
@@ -621,6 +642,155 @@ export const ZONE_JS = String.raw`
     if (mine >= 0 && r.state === 'waiting') add('🤖 Bots take the free places', () => zAct({ a: 'bot', fill: true }), true);
   }
 
+  // ── Tank Battle ──
+  let kSeen = '';        // the turn on screen (the sliders start from my tank's last shot once per turn)
+  let kAnim = null;      // { key, at }: the last shell flying across the field
+  let kTimer = 0;
+  function kMine(r) { return r && r.tank ? zLudoSeat(r) : -1; }
+  function kMyTurn(r) {
+    const K = r && r.tank, mine = kMine(r);
+    return !!K && r.state === 'playing' && mine >= 0 && K.turn === mine && K.tanks[mine] && K.tanks[mine].alive;
+  }
+  function kFire() {
+    const r = state.zone.room;
+    if (!kMyTurn(r)) return;
+    zAct({ a: 'fire', angle: Number($('zKAngle').value), power: Number($('zKPower').value) });
+  }
+  function kDrive(d) { const r = state.zone.room; if (kMyTurn(r) && r.tank.fuel > 0) zAct({ a: 'drive', d }); }
+  $('zKFire').onclick = kFire;
+  $('zKLeft').onclick = () => kDrive(-1);
+  $('zKRight').onclick = () => kDrive(1);
+  const kShow = () => {
+    $('zKAngleV').textContent = $('zKAngle').value + '°';
+    $('zKPowerV').textContent = $('zKPower').value;
+    if (state && state.zone && state.zone.room && state.zone.room.tank) kDraw(state.zone.room);
+  };
+  $('zKAngle').oninput = kShow;
+  $('zKPower').oninput = kShow;
+  document.addEventListener('keydown', (e) => {
+    const r = state && state.zone && state.zone.room;
+    if (screen !== 'zone' || !zShowRoom || !kMyTurn(r)) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' && t.type !== 'range' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    const step = e.shiftKey ? 5 : 1;
+    if (e.key === 'ArrowLeft') kDrive(-1);
+    else if (e.key === 'ArrowRight') kDrive(1);
+    else if (e.key === 'ArrowUp') { $('zKAngle').value = Number($('zKAngle').value) + step; kShow(); }
+    else if (e.key === 'ArrowDown') { $('zKAngle').value = Number($('zKAngle').value) - step; kShow(); }
+    else if (e.key === 'PageUp' || e.key === '+') { $('zKPower').value = Number($('zKPower').value) + step; kShow(); }
+    else if (e.key === 'PageDown' || e.key === '-') { $('zKPower').value = Number($('zKPower').value) - step; kShow(); }
+    else if (e.key === ' ' || e.key === 'Enter') kFire();
+    else return;
+    e.preventDefault();
+  });
+
+  /** The field: hills, tanks with their barrels, the last shell's way (flying, then dotted) and the explosion. */
+  function kDraw(r) {
+    const K = r.tank, cv = $('zKBoard'), ctx = cv.getContext('2d');
+    const pxW = Math.max(300, Math.round(cv.clientWidth * (window.devicePixelRatio || 1))) || 600;
+    const pxH = Math.round(pxW / 3);
+    if (cv.width !== pxW) { cv.width = pxW; cv.height = pxH; }
+    const cx = pxW / K.w, cy = pxH / K.h;
+    const X = (x) => x * cx + cx / 2, Y = (y) => pxH - y * cy;
+    const ink = getComputedStyle($('zone')).getPropertyValue('--ink') || '#888';
+    const plain = !!state.plain;
+    ctx.clearRect(0, 0, pxW, pxH);
+    // Ground
+    ctx.fillStyle = plain ? ink : '#6b8f4e'; ctx.globalAlpha = plain ? 0.35 : 0.9;
+    ctx.beginPath(); ctx.moveTo(0, pxH);
+    K.ground.forEach((g, x) => { ctx.lineTo(x * cx, Y(g)); ctx.lineTo((x + 1) * cx, Y(g)); });
+    ctx.lineTo(pxW, pxH); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+    // The last shell: flying across the field for a moment, then a dotted line
+    const last = K.last;
+    if (last && last.path.length > 1) {
+      const key = r.moves.length + ':' + last.by;
+      if (!kAnim || kAnim.key !== key) kAnim = { key, at: Date.now() };
+      const n = last.path.length / 2;
+      const shown = Math.min(n, Math.ceil(((Date.now() - kAnim.at) / 1200) * n));
+      ctx.fillStyle = ink;
+      for (let i = 0; i < shown; i += 1) { ctx.globalAlpha = i === shown - 1 && shown < n ? 1 : 0.45; ctx.fillRect(X(last.path[i * 2]) - 1.5, Y(last.path[i * 2 + 1]) - 1.5, 3, 3); }
+      ctx.globalAlpha = 1;
+      if (shown >= n && last.boom) {
+        ctx.fillStyle = plain ? ink : '#f2a23a'; ctx.globalAlpha = 0.6;
+        ctx.beginPath(); ctx.arc(X(last.boom[0]), Y(last.boom[1]), cx * 3, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      clearTimeout(kTimer);
+      if (shown < n) kTimer = setTimeout(() => { const rr = state.zone.room; if (rr && rr.tank) kDraw(rr); }, 40);
+    }
+    // Tanks: a body, a turret and the barrel at the angle (mine follows the slider on my turn)
+    const mine = kMine(r);
+    K.tanks.forEach((t, i) => {
+      if (!t || !t.alive) return;
+      const x = X(t.x), y = Y(K.ground[t.x]);
+      const ang = (i === mine && kMyTurn(r) ? Number($('zKAngle').value) : t.angle) * Math.PI / 180;
+      ctx.fillStyle = plain ? ink : SNAKE_COLORS[i]; ctx.strokeStyle = ctx.fillStyle;
+      ctx.fillRect(x - cx * 1.2, y - cy * 0.9, cx * 2.4, cy * 0.9);
+      ctx.beginPath(); ctx.arc(x, y - cy * 0.9, cx * 0.7, Math.PI, 0); ctx.fill();
+      ctx.lineWidth = Math.max(2, cx * 0.35);
+      ctx.beginPath(); ctx.moveTo(x, y - cy * 1.1); ctx.lineTo(x + Math.cos(ang) * cx * 2.4, y - cy * 1.1 - Math.sin(ang) * cx * 2.4); ctx.stroke();
+      if (K.turn === i && r.state === 'playing') { ctx.font = Math.round(cy * 1.4) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('▼', x, y - cy * 2.6); }
+      // Health bar
+      ctx.globalAlpha = 0.3; ctx.fillRect(x - cx * 1.5, y + 2, cx * 3, 3); ctx.globalAlpha = 1;
+      ctx.fillRect(x - cx * 1.5, y + 2, cx * 3 * t.hp / 100, 3);
+    });
+    // Wind
+    ctx.fillStyle = ink; ctx.font = Math.round(Math.max(11, cy * 1.1)) + 'px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(K.wind === 0 ? 'No wind' : 'Wind ' + (K.wind > 0 ? '→ ' : '← ') + Math.abs(K.wind), 6, Math.max(14, cy * 1.4));
+  }
+
+  function renderTank(r) {
+    const z = state.zone, K = r.tank, mine = kMine(r);
+    // Players and their health
+    const pl = $('zLPlayers'); pl.textContent = '';
+    K.seats.forEach((p, i) => {
+      if (!p) return;
+      const t = K.tanks[i];
+      const span = el('span', 'pl');
+      let dot;
+      if (state.plain) dot = el('span', 'zmk', String(i + 1));
+      else { dot = el('span', 'dot lp p' + i); dot.style.width = dot.style.height = '10px'; }
+      span.append(dot, (p.id === state.me.id ? 'You' : p.name) + (t ? (t.alive ? ' · ' + t.hp + ' hp' : ' (out)') : '') + (p.online ? '' : ' (reconnecting…)'));
+      pl.appendChild(span);
+    });
+    // On a new turn of mine, the sliders start from my last shot.
+    const turnKey = r.id + ':' + r.moves.length + ':' + K.turn;
+    if (turnKey !== kSeen) {
+      kSeen = turnKey;
+      const t = mine >= 0 ? K.tanks[mine] : null;
+      if (t) { $('zKAngle').value = t.angle; $('zKPower').value = t.power; }
+      $('zKAngleV').textContent = $('zKAngle').value + '°';
+      $('zKPowerV').textContent = $('zKPower').value;
+    }
+    kDraw(r);
+    const my = kMyTurn(r);
+    for (const id of ['zKAngle', 'zKPower', 'zKFire']) $(id).disabled = !my || !z.online;
+    $('zKLeft').disabled = $('zKRight').disabled = !my || !z.online || K.fuel <= 0;
+    $('zKCtl').style.visibility = mine >= 0 && r.state === 'playing' ? 'visible' : 'hidden';
+    // What is going on
+    const players = K.seats.filter(Boolean).length;
+    const box = $('zInfo'); box.textContent = '';
+    const turnName = K.seats[K.turn] ? (K.seats[K.turn].id === state.me.id ? 'Your' : K.seats[K.turn].name + "'s") : '';
+    if (r.state === 'waiting') box.append('Waiting for players: ' + players + ' of ' + K.size + ' are in. The game starts by itself when all ' + K.size + ' have joined.');
+    else if (r.state === 'over') box.append(r.result ? r.result.text : 'Game over.');
+    else if (my) box.append('Your turn: aim with the angle (↑ ↓, 90 = up), set the power (+ −), drive with ◀ ▶ (' + K.fuel + ' left), then Fire (Space). ' + Math.ceil(K.turnLeft / 1000) + ' s');
+    else if (mine >= 0 && K.tanks[mine] && !K.tanks[mine].alive) box.append('Your tank is out. Watch the others finish.');
+    else box.append(turnName + ' turn.');
+    // Buttons
+    const acts = $('zActs'); acts.textContent = '';
+    const add = (label, fn, main, off) => {
+      const b = el('button', 'secondary' + (main ? ' main' : ''), label);
+      b.onclick = fn; b.disabled = !!off || !z.online; acts.appendChild(b);
+    };
+    const alive = mine >= 0 && K.tanks[mine] && K.tanks[mine].alive;
+    if (r.state === 'playing' && alive) add(zAsk === 'resign' ? 'Sure? Give up' : 'Give up', () => zSure('resign', { a: 'resign' }));
+    if (r.state === 'over' && mine >= 0) {
+      const ready = K.again.includes(mine);
+      add(ready ? 'Waiting for the others…' : 'Play again', () => zAct({ a: 'again' }), true, ready || players < 2);
+    }
+    if (mine < 0 && r.state !== 'playing' && players < K.size) add('Take a free place', () => zAct({ a: 'join', id: r.id }), true);
+    if (mine >= 0 && r.state === 'waiting') add('🤖 Bots take the free places', () => zAct({ a: 'bot', fill: true }), true);
+  }
+
   // ── Ludo ──
   const LUDO_NAMES = ['Red', 'Green', 'Yellow', 'Blue'];
   const lName = (i) => (state.plain ? PLAIN_LUDO[i] : LUDO_NAMES[i]);
@@ -793,6 +963,7 @@ export const ZONE_JS = String.raw`
     else if (r.snake && r.state === 'playing') what = r.snake.countdown > 0 ? 'Starting…' : 'Playing · ' + r.snake.snakes.filter((x) => x && x.alive).length + ' snakes left';
     else if (r.ludo && r.state === 'playing' && (r.ludo.places || []).includes(zLudoSeat(r))) what = 'You finished ' + ['1st', '2nd', '3rd', '4th'][r.ludo.places.indexOf(zLudoSeat(r))] + ' · others still playing';
     else if (r.ludo && r.state === 'playing' && r.ludo.turn === zLudoSeat(r)) what = 'Your turn';
+    else if (r.tank && r.state === 'playing') what = r.tank.turn === zLudoSeat(r) ? 'Your turn: aim and fire' : 'Playing · ' + r.tank.tanks.filter((x) => x && x.alive).length + ' tanks left';
     else if (me && !r.ludo && r.turn === me) what = 'Your turn' + (r.check ? ' · check' : '');
     else if (me && r.drawBy && r.drawBy !== me) what = 'They offer a draw';
     const mid = el('div', 'mid');
@@ -858,7 +1029,7 @@ export const ZONE_JS = String.raw`
   $('zSend').onclick = zSend;
   $('zText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); zSend(); } });
   $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value, game: $('zGame').value,
-    players: $('zGame').value === 'ludo' || $('zGame').value === 'snake' ? Number($('zPlayers').value) : undefined }); };
+    players: ['ludo', 'snake', 'tanks'].includes($('zGame').value) ? Number($('zPlayers').value) : undefined }); };
   // A room of my own where the bot (or bots) take the other seats at once.
   $('zBot').onclick = () => { $('zCreate').onclick(); zAct({ a: 'bot', fill: true }); };
   $('zGame').onchange = () => { zGameFilter = $('zGame').value; zSides(); renderZone(); };

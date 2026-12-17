@@ -57,7 +57,7 @@ If VS Code is on your computer, the setup also adds LanHub to VS Code (then use 
 |---|---|
 | 💬 **Chat** | One-to-one and groups. Ticks (sent, delivered, seen), reply, edit, delete, reactions. Messages to someone offline are delivered when they come back. |
 | 📎 **Files** | Send files and images (paste with Ctrl+V). |
-| 🎮 **Zone** | Games with colleagues: chess, tic-tac-toe, Ludo and Snake. Make a room, others join or watch. **Nobody around? Play the bot** 🤖. |
+| 🎮 **Zone** | Games with colleagues: chess, tic-tac-toe, Ludo, Snake and Tank Battle. Make a room, others join or watch. **Nobody around? Play the bot** 🤖. |
 | 🎵 **Media** | YouTube in a small floating window, or **sound only** from the cmd window. Recent and saved videos. |
 | 🎧 **Streaming** | Open a sound room: everyone on the network can listen to what your computer plays. |
 | 🖥 **Sharing** | Show your screen to the people you pick, **with your computer's sound** (they can mute it with 🔊). They can ask for control; you allow or say no. |
@@ -80,7 +80,7 @@ In a chat, other text is a message. A mistyped command is **never** sent to anyo
 | `/media` | **Music.** Your recent and saved songs, numbered. Type a number to play, or words to search YouTube. |
 | `/pause` · `/resume` · `/stop` · `/next` · `/skip` · `/now` · `/save` | Control the music. `/video` shows it, `/sound` hides it, `/forward` `/rewind` jump 10 s. |
 | `/stream` | **Sound rooms**, numbered: pick one to listen, or open your own. `/leave` stops, `/volume 60`. |
-| `/game` | **Games**, numbered: join a colleague's game, or start chess, tic-tac-toe, Ludo or Snake. |
+| `/game` | **Games**, numbered: join a colleague's game, or start chess, tic-tac-toe, Ludo, Snake or Tank Battle. |
 | `/bot` | **Nobody to play with?** Play against the bot: `/bot` picks a game, or in a waiting room the bot takes the free seats. |
 | `/rooms` · `/leave` | All game rooms on the network, numbered (join, watch, or open yours) · leave the game room you are in. |
 | `/share` · `/watch` | **Screen sharing**: share yours (pick people by number), or watch someone's. |
@@ -88,7 +88,8 @@ In a chat, other text is a message. A mistyped command is **never** sent to anyo
 | `/cls` · `/help` · `/exit` | Clear the screen, what you can type, close. |
 
 **In a game** the board updates by itself. Chess: type a move like `e2e4`. Tic-tac-toe: `1`–`9`.
-Ludo: `roll`, then the piece number. Snake: the arrow keys. `/chat` goes back to chatting (the game goes on).
+Ludo: `roll`, then the piece number. Snake: the arrow keys.
+Tank Battle: type the angle and the power, like `45 70` (90 = straight up, less = right, more = left), and `left` / `right` (or the arrow keys) to drive. Watch the wind! In VS Code: the sliders, the ◀ ▶ buttons and Space to fire. `/chat` goes back to chatting (the game goes on).
 
 **Keys:** ← → Home End to fix typing · ↑ ↓ earlier lines · **Esc** cancels a list, or clears the screen and
 hides the video (the sound goes on) · **Ctrl+C** twice closes.
@@ -130,6 +131,6 @@ npm run package      # the whole build
 | `src/extension.ts` | The VS Code side: panel, menus, notifications, settings. |
 | `src/termCore.ts` | The cmd screen and all `/` commands. |
 | `src/cli.ts` | The `lanhub` command (joins LanHub in VS Code, or runs by itself). |
-| `src/zone.ts`, `src/chess.ts`, `src/ludo.ts`, `src/snake.ts`, `src/ttt.ts` | The games. |
+| `src/zone.ts`, `src/chess.ts`, `src/ludo.ts`, `src/snake.ts`, `src/ttt.ts`, `src/tanks.ts`, `src/bot.ts` | The games. |
 | `src/media/`, `src/stream.ts`, `src/share.ts` | Media, sound rooms, screen sharing. |
 | `scripts/` | The build, the one-file setup and signing. |
