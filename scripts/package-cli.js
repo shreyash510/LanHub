@@ -70,6 +70,27 @@ function build({ requireVsix = false } = {}) {
   const output = path.join(dist, `lanchess-setup-${pkg.version}.ps1`);
   fs.writeFileSync(output, Buffer.from(script.replace(/\r?\n/g, '\r\n'), 'ascii'));
   console.log(`Built ${path.relative(root, output)} (${Math.ceil(fs.statSync(output).size / 1024)} KB, ${files.length} files)`);
+
+  // The same setup as ONE file to double-click: a .cmd that runs the PowerShell part written below it.
+  // (No "ExecutionPolicy" step for the person, and the window stays open at the end to read.)
+  const marker = '##LANCHESS_PS_START##';
+  const header = [
+    '@echo off',
+    `title LAN Chess setup ${pkg.version}`,
+    'setlocal',
+    'set "LANCHESS_SETUP=%~f0"',
+    // The marker is split in two here, so this line itself is not found as the start.
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:LANCHESS_SETUP); $i=$t.IndexOf('##LANCHESS_' + 'PS_START##'); & ([ScriptBlock]::Create($t.Substring($i))) %*"`,
+    'set "rc=%errorlevel%"',
+    'echo.',
+    'pause',
+    'exit /b %rc%',
+    marker,
+    '',
+  ].join('\r\n');
+  const oneClick = path.join(dist, `LanChess-Setup-${pkg.version}.cmd`);
+  fs.writeFileSync(oneClick, Buffer.from(header + script.replace(/\r?\n/g, '\r\n'), 'ascii'));
+  console.log(`Built ${path.relative(root, oneClick)} (one file: double-click to install)`);
   return output;
 }
 

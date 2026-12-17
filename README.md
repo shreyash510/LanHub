@@ -400,9 +400,13 @@ code --install-extension vscode-chess-<version>.vsix --force
 
 After that, new versions come through **Updates from a colleague**.
 
-## Install with one .ps1 file (vschat, and the VS Code extension too)
+## Install with one file (vschat, and the VS Code extension too)
 
-Copy `dist/lanchess-setup-<version>.ps1` to the Windows computer. In PowerShell, run:
+**Easiest:** send `dist/LanChess-Setup-<version>.cmd`. Your friend **double-clicks** it (Windows may ask
+"Do you want to run this file?" → **Run**). It shows each step with progress and waits at the end so you can read it.
+To remove: run it from a cmd window with `-Uninstall` (add `-RemoveData` to also delete chats).
+
+The same setup as a PowerShell file is `dist/lanchess-setup-<version>.ps1`. In PowerShell, run:
 
 ```
 powershell -ExecutionPolicy Bypass -File .\lanchess-setup-<version>.ps1
