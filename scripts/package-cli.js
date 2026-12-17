@@ -1,0 +1,65 @@
+// Build the portable, single-file PowerShell installer. Uses only Node built-ins.
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const crypto = require('crypto');
+
+const root = path.resolve(__dirname, '..');
+const pkg = require(path.join(root, 'package.json'));
+const dist = path.join(root, 'dist');
+fs.mkdirSync(dist, { recursive: true });
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+function zip(files) {
+  const locals = [], central = [];
+  let offset = 0;
+  for (const [name, data] of files) {
+    const n = Buffer.from(name.replace(/\\/g, '/'));
+    const raw = Buffer.from(data);
+    const body = zlib.deflateRawSync(raw, { level: 9 });
+    const crc = crc32(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x800, 6);
+    local.writeUInt16LE(8, 8); local.writeUInt32LE(crc, 14); local.writeUInt32LE(body.length, 18);
+    local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(n.length, 26);
+    locals.push(local, n, body);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6);
+    c.writeUInt16LE(0x800, 8); c.writeUInt16LE(8, 10); c.writeUInt32LE(crc, 16);
+    c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24);
+    c.writeUInt16LE(n.length, 28); c.writeUInt32LE(offset, 42);
+    central.push(c, n);
+    offset += local.length + n.length + body.length;
+  }
+  const centralSize = central.reduce((n, b) => n + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...central, end]);
+}
+function walk(dir, prefix, out) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    const rel = path.posix.join(prefix, ent.name);
+    if (ent.isDirectory()) walk(full, rel, out);
+    else if (ent.isFile() && !ent.name.endsWith('.map')) out.push([rel, fs.readFileSync(full)]);
+  }
+}
+const files = [];
+walk(path.join(root, 'out'), 'out', files);
+walk(path.join(root, 'media'), 'media', files);
+files.push(['package.json', fs.readFileSync(path.join(root, 'package.json'))]);
+const payload = zip(files);
+const hash = crypto.createHash('sha256').update(payload).digest('hex');
+const template = fs.readFileSync(path.join(__dirname, 'setup-template.ps1'), 'ascii');
+const script = template.replace('@@VERSION@@', pkg.version).replace('@@SHA256@@', hash).replace('@@PAYLOAD@@', payload.toString('base64'));
+const output = path.join(dist, `lanchess-setup-${pkg.version}.ps1`);
+fs.writeFileSync(output, Buffer.from(script.replace(/\r?\n/g, '\r\n'), 'ascii'));
+console.log(`Built ${path.relative(root, output)} (${Math.ceil(fs.statSync(output).size / 1024)} KB, ${files.length} files)`);

@@ -1,0 +1,110 @@
+param([switch]$Uninstall, [switch]$RemoveData)
+$ErrorActionPreference = 'Stop'
+$Version = '@@VERSION@@'
+$ExpectedHash = '@@SHA256@@'
+$Payload = '@@PAYLOAD@@'
+$InstallRoot = Join-Path $env:LOCALAPPDATA 'LanChess\app'
+$VersionDir = Join-Path $InstallRoot $Version
+$BinDir = Join-Path $env:USERPROFILE '.lanchess\bin'
+$DataDir = Join-Path $env:APPDATA 'LanChess'
+$GlobalStore = Join-Path $env:APPDATA 'Code\User\globalStorage\turbosoft.vscode-chess'
+$ElectronVersion = '45.5.0'
+$ElectronArch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
+$ElectronDir = Join-Path $env:LOCALAPPDATA "LanChess\electron\electron-v45.5.0-win32-$ElectronArch"
+
+function Send-EnvironmentChange {
+  Add-Type -Namespace Native -Name Env -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Auto, SetLastError=true)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);'
+  $r = [UIntPtr]::Zero
+  [void][Native.Env]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
+}
+function Update-UserPath([bool]$Add) {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+  if (-not $key) { $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment') }
+  $old = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  $parts = @($old -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ine $BinDir.TrimEnd('\') })
+  if ($Add) { $parts += $BinDir }
+  $key.SetValue('Path', ($parts -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+  $key.Close()
+  Send-EnvironmentChange
+}
+function Write-Commands {
+  New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+  $electron = Join-Path $ElectronDir 'electron.exe'
+  $cli = Join-Path $VersionDir 'out\cli.js'
+  $data = $DataDir
+  $v = "@echo off`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %*`r`n"
+  [IO.File]::WriteAllText((Join-Path $BinDir 'vschat.cmd'), $v, [Text.Encoding]::ASCII)
+  $l = "@echo off`r`ncall `"%~dp0vschat.cmd`" %*`r`n"
+  [IO.File]::WriteAllText((Join-Path $BinDir 'lanchess.cmd'), $l, [Text.Encoding]::ASCII)
+}
+
+if ($Uninstall) {
+  Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\LAN Chess (cmd).lnk') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $BinDir 'vschat.cmd') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $BinDir 'lanchess.cmd') -Force -ErrorAction SilentlyContinue
+  Update-UserPath $false
+  if ($RemoveData) { Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue }
+  Write-Host 'LAN Chess was uninstalled.'
+  if (-not $RemoveData) { Write-Host "Chats and settings were kept in $DataDir" }
+  exit 0
+}
+
+try { Unblock-File -LiteralPath $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue } catch { }
+$bytes = [Convert]::FromBase64String($Payload)
+$sha = [Security.Cryptography.SHA256]::Create()
+$actualHash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+if ($actualHash -ne $ExpectedHash) { throw 'The setup file failed its SHA-256 check.' }
+New-Item -ItemType Directory -Force -Path $VersionDir | Out-Null
+$payloadZip = Join-Path $env:TEMP ('lanchess-' + [Guid]::NewGuid().ToString('N') + '.zip')
+[IO.File]::WriteAllBytes($payloadZip, $bytes)
+Write-Progress -Activity 'Installing LAN Chess' -Status 'Unpacking application' -PercentComplete 15
+Expand-Archive -LiteralPath $payloadZip -DestinationPath $VersionDir -Force
+Remove-Item -LiteralPath $payloadZip -Force
+
+if (-not (Test-Path (Join-Path $ElectronDir 'electron.exe'))) {
+  $arch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
+  $asset = "electron-v$ElectronVersion-win32-$arch.zip"
+  $base = "https://github.com/electron/electron/releases/download/v$ElectronVersion"
+  $cache = Join-Path $env:LOCALAPPDATA "LanChess\downloads\$asset"
+  New-Item -ItemType Directory -Force -Path (Split-Path $cache) | Out-Null
+  if (-not (Test-Path $cache)) {
+    Write-Progress -Activity 'Installing LAN Chess' -Status 'Downloading Electron checksums' -PercentComplete 30
+    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing
+    $line = Get-Content ($cache + '.sums') | Where-Object { $_ -match ('^[a-f0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
+    if (-not $line) { throw 'Electron checksum was not published for this build.' }
+    $expectedElectron = ($line -split '\s+')[0]
+    Write-Progress -Activity 'Installing LAN Chess' -Status 'Downloading Electron' -PercentComplete 50
+    Invoke-WebRequest -Uri "$base/$asset" -OutFile $cache -UseBasicParsing
+  } else {
+    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing
+    $line = Get-Content ($cache + '.sums') | Where-Object { $_ -match ('^[a-f0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
+    if (-not $line) { throw 'Electron checksum was not published for this build.' }
+    $expectedElectron = ($line -split '\s+')[0]
+  }
+  if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedElectron) { Remove-Item $cache -Force; throw 'Electron download failed its SHA-256 check.' }
+  Write-Progress -Activity 'Installing LAN Chess' -Status 'Unpacking Electron' -PercentComplete 80
+  New-Item -ItemType Directory -Force -Path $ElectronDir | Out-Null
+  Expand-Archive -LiteralPath $cache -DestinationPath $ElectronDir -Force
+}
+
+if (Test-Path $GlobalStore) { $DataDir = $GlobalStore }
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+Write-Commands
+Update-UserPath $true
+$shortcutDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+New-Item -ItemType Directory -Force -Path $shortcutDir | Out-Null
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut((Join-Path $shortcutDir 'LAN Chess (cmd).lnk'))
+$shortcut.TargetPath = Join-Path $BinDir 'vschat.cmd'
+$shortcut.WorkingDirectory = $env:USERPROFILE
+$shortcut.Save()
+try {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+  if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    foreach ($port in @(47800,47801)) { New-NetFirewallRule -DisplayName "LAN Chess ($port)" -Direction Inbound -Protocol TCP -LocalPort $port -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null }
+  } else { Write-Host 'To allow LAN play, run as administrator: New-NetFirewallRule -DisplayName "LAN Chess" -Direction Inbound -Protocol TCP -LocalPort 47800-47801 -Profile Private -Action Allow' }
+} catch { Write-Host 'Windows Firewall could not be configured. Allow LAN Chess on Private networks to chat.' }
+Write-Progress -Activity 'Installing LAN Chess' -Completed
+Write-Host 'Open a new cmd window and type vschat'
