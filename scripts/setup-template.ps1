@@ -43,6 +43,44 @@ function Update-UserPath([bool]$Add) {
   $key.Close()
   Send-EnvironmentChange
 }
+# Unzip with .NET (Expand-Archive in Windows PowerShell 5.1 is slow and breaks on big zips like Electron's,
+# e.g. when antivirus holds a file). Unzips into a new folder first, so a broken try leaves nothing half done.
+function Expand-Zip([string]$Zip, [string]$Dest) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $last = $null
+  for ($try = 1; $try -le 3; $try++) {
+    $tmp = "$Dest.part-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+    try {
+      [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $tmp)
+      if (-not (Test-Path -LiteralPath $Dest)) {
+        Move-Item -LiteralPath $tmp -Destination $Dest
+        return
+      }
+      # The folder is there already (an update, or half of a broken try). A file in it may be held open
+      # (VS Code keeps .asar files open), so don't delete the folder: write the files that are missing or
+      # different, and leave the ones that are already right.
+      $locked = @()
+      foreach ($f in Get-ChildItem -LiteralPath $tmp -Recurse -File) {
+        $target = Join-Path $Dest $f.FullName.Substring($tmp.Length + 1)
+        $have = Get-Item -LiteralPath $target -ErrorAction SilentlyContinue
+        if ($have -and $have.Length -eq $f.Length -and
+            (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash) { continue }
+        try {
+          New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+          Copy-Item -LiteralPath $f.FullName -Destination $target -Force
+        } catch { $locked += $f.Name }
+      }
+      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+      if ($locked.Count) { throw "In use: $($locked -join ', '). Close VS Code and every vschat window, then run the setup again." }
+      return
+    } catch {
+      $last = $_.Exception.Message
+      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Seconds (2 * $try)
+    }
+  }
+  throw "Could not unpack $(Split-Path $Zip -Leaf): $last"
+}
 function Write-Commands {
   New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
   $electron = Join-Path $ElectronDir 'electron.exe'
@@ -82,10 +120,11 @@ New-Item -ItemType Directory -Force -Path $VersionDir | Out-Null
 $payloadZip = Join-Path $env:TEMP ('lanchess-' + [Guid]::NewGuid().ToString('N') + '.zip')
 [IO.File]::WriteAllBytes($payloadZip, $bytes)
 Write-Progress -Activity 'Installing LAN Chess' -Status 'Unpacking application' -PercentComplete 15
-Expand-Archive -LiteralPath $payloadZip -DestinationPath $VersionDir -Force
+Expand-Zip $payloadZip $VersionDir
 Remove-Item -LiteralPath $payloadZip -Force
 
-if (-not (Test-Path (Join-Path $ElectronDir 'electron.exe'))) {
+# Complete only with the locales too (a broken unzip can leave electron.exe without them).
+if (-not ((Test-Path (Join-Path $ElectronDir 'electron.exe')) -and (Test-Path (Join-Path $ElectronDir 'locales\en-US.pak')))) {
   $arch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
   $asset = "electron-v$ElectronVersion-win32-$arch.zip"
   $base = "https://github.com/electron/electron/releases/download/v$ElectronVersion"
@@ -107,8 +146,8 @@ if (-not (Test-Path (Join-Path $ElectronDir 'electron.exe'))) {
   }
   if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedElectron) { Remove-Item $cache -Force; throw 'Electron download failed its SHA-256 check.' }
   Write-Progress -Activity 'Installing LAN Chess' -Status 'Unpacking Electron' -PercentComplete 80
-  New-Item -ItemType Directory -Force -Path $ElectronDir | Out-Null
-  Expand-Archive -LiteralPath $cache -DestinationPath $ElectronDir -Force
+  # A broken earlier try may have left half a folder (without electron.exe): it is replaced.
+  Expand-Zip $cache $ElectronDir
 }
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
