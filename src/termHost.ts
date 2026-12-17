@@ -47,8 +47,48 @@ export function runningIn(dataDir: string): CliInfo['kind'] | undefined {
   }
 }
 
-export type ToHost = { t: 'hello'; key: string; cols?: number; cwd?: string } | { t: 'in'; d: string } | { t: 'cols'; n: number };
-export type ToCli = { t: 'out'; d: string } | { t: 'bye'; text?: string };
+export type ToHost =
+  /** quiet: a window that moved over keeps its screen (no clearing, no banner); note: one line to show first. */
+  | { t: 'hello'; key: string; cols?: number; cwd?: string; quiet?: boolean; note?: string }
+  | { t: 'in'; d: string }
+  | { t: 'cols'; n: number }
+  /** VS Code is starting while a lanhub window runs LanHub: please hand it over. */
+  | { t: 'handover'; key: string };
+/**
+ * Why a window is closed. exit: the person typed /exit · locked: LanHub was locked · closing: the LanHub that
+ * ran it closed (the window takes over) · moved: LanHub moves to VS Code (the window waits and joins it).
+ */
+export type ByeReason = 'exit' | 'locked' | 'closing' | 'moved';
+export type ToCli = { t: 'out'; d: string } | { t: 'bye'; text?: string; reason?: ByeReason };
+
+/**
+ * VS Code starts while a lanhub window runs LanHub: ask that window to hand it over (it saves, stops, and joins
+ * VS Code once VS Code runs). Resolves true when the window let go, false when there is nobody to ask.
+ */
+export function requestHandover(dataDir: string): Promise<boolean> {
+  let info: CliInfo;
+  try {
+    info = JSON.parse(fs.readFileSync(path.join(dataDir, CLI_FILE), 'utf8')) as CliInfo;
+  } catch {
+    return Promise.resolve(false);
+  }
+  if (info.kind !== 'lanhub' || typeof info.pipe !== 'string' || typeof info.key !== 'string') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const socket = net.connect(info.pipe);
+    let asked = false;
+    const timer = setTimeout(() => socket.destroy(), 8000);
+    socket.once('connect', () => {
+      asked = true;
+      send(socket, { t: 'handover', key: info.key });
+    });
+    socket.once('error', () => undefined);
+    // The window closes the connection once it has let go of LanHub.
+    socket.once('close', () => {
+      clearTimeout(timer);
+      resolve(asked);
+    });
+  });
+}
 
 const MAX_LINE = 256 * 1024;
 
@@ -140,6 +180,8 @@ export interface TermHostHooks {
   getFile?: (file: FileRef, open: boolean) => Promise<string>;
   sharing?: { start(ids: string[]): Promise<void>; stop(): void; allow(): void; watch(name: string): Promise<void>; list(): { id: string; name: string; title: string }[] };
   update?: () => Promise<string>;
+  /** A lanhub window that runs LanHub: VS Code asks to take over (stop, save, then join VS Code). */
+  handover?: () => unknown;
   isLocked: () => boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
   /** A lanhub window came or went. */
@@ -193,8 +235,9 @@ export class TermHost {
     });
   }
 
-  stop() {
-    this.closeAll('LanHub in VS Code was closed.');
+  /** closing: the windows take over · moved: they wait for VS Code and join it. */
+  stop(reason: ByeReason = 'closing') {
+    this.closeAll(reason === 'moved' ? undefined : 'LanHub in VS Code was closed.', reason);
     this.server?.close();
     this.server = undefined;
     try {
@@ -207,8 +250,8 @@ export class TermHost {
   }
 
   /** Close every lanhub window (for example: LanHub locked). */
-  closeAll(text?: string) {
-    for (const c of [...this.clients]) this.bye(c, text);
+  closeAll(text?: string, reason: ByeReason = 'locked') {
+    for (const c of [...this.clients]) this.bye(c, text, reason);
   }
 
   /** A short line for every lanhub window (like "X opened a sound room"). */
@@ -234,6 +277,11 @@ export class TermHost {
       const msg = m as ToHost;
       if (!hello) {
         clearTimeout(timer);
+        if (msg?.t === 'handover' && typeof msg.key === 'string' && sameKey(msg.key, this.key) && this.hooks.handover) {
+          // VS Code wants to run LanHub: let go, then close this connection so VS Code knows.
+          void Promise.resolve(this.hooks.handover()).finally(() => socket.end());
+          return;
+        }
         if (msg?.t !== 'hello' || typeof msg.key !== 'string' || !sameKey(msg.key, this.key)) return socket.destroy();
         hello = true;
         this.clients.add(client);
@@ -242,8 +290,9 @@ export class TermHost {
           client.core = new TermCore(this.chat, this.hooks.media, {
             write: out,
             cwdPath: () => (typeof msg.cwd === 'string' && msg.cwd.length < 500 ? msg.cwd : os.homedir()),
-            exit: () => this.bye(client),
-            clearFirst: true,
+            exit: () => this.bye(client, undefined, 'exit'),
+            clearFirst: !msg.quiet,
+            quietStart: !!msg.quiet,
             stream: this.hooks.stream,
             pin: this.hooks.pin,
             notify: this.hooks.notify,
@@ -254,11 +303,12 @@ export class TermHost {
           });
           if (typeof msg.cols === 'number') client.core.setColumns(msg.cols);
           client.core.begin(undefined);
+          if (typeof msg.note === 'string' && msg.note) client.core.notice(msg.note.slice(0, 200));
           this.hooks.changed();
         };
         if (this.hooks.isLocked()) {
           out('\x1b[2J\x1b[3J\x1b[H');
-          client.pin = new PinAsk(out, this.hooks.unlock, begin, () => this.bye(client));
+          client.pin = new PinAsk(out, this.hooks.unlock, begin, () => this.bye(client, undefined, 'exit'));
           client.pin.start();
         } else begin();
         return;
@@ -278,8 +328,8 @@ export class TermHost {
     socket.on('error', () => socket.destroy());
   }
 
-  private bye(c: Client, text?: string) {
-    send(c.socket, { t: 'bye', text });
+  private bye(c: Client, text?: string, reason: ByeReason = 'exit') {
+    send(c.socket, { t: 'bye', text, reason });
     c.socket.end();
     // 'close' does the rest; make sure it comes.
     setTimeout(() => c.socket.destroy(), 1000).unref();

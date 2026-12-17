@@ -465,6 +465,18 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.zone = new Zone(this.store.me.id, this.store.room);
   }
 
+  /**
+   * Read store.json again (before start): another program (a lanhub window) ran LanHub meanwhile and
+   * wrote new messages. Does nothing while running. My name stays as it is.
+   */
+  reload() {
+    if (this.running) return;
+    const name = this.store.me.name;
+    this.store = this.load();
+    this.store.me.name = name;
+    this.zone = new Zone(this.store.me.id, this.store.room);
+  }
+
   get me() {
     return { ...this.store.me };
   }
@@ -1684,7 +1696,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   // ── Zone ──
 
   /** My own room, if I created one. */
-  private readonly zone: Zone;
+  private zone: Zone;
   /** People who got the full room last time (to tell them when they are out). */
   private roomGuests = new Set<string>();
   /** Rooms of others, by owner. */

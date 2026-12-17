@@ -14,7 +14,7 @@ import { setupMedia } from './media';
 import { HiddenChat } from './hidden';
 import { HiddenTerminal } from './hiddenTerm';
 import { isValidPin, PIN_KEY, PinLock, SecretStore } from './pinLock';
-import { PIN_FILE, runningIn, TermHost } from './termHost';
+import { PIN_FILE, requestHandover, runningIn, TermHost } from './termHost';
 import { installLanhub } from './lanhub';
 import { compareVersions, loadSharedSetupUpdate, loadSharedUpdate, saveSharedUpdate, verifyUpdate } from './update';
 
@@ -1188,10 +1188,18 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   startError = await chat.start();
-  if (!startError) await termHost.start('vscode');
-  else if (runningIn(dataDir) === 'lanhub') {
-    startError = 'LanHub is running in a lanhub window. Type /exit there, then Reload Window to chat here.';
+  if (startError && runningIn(dataDir) === 'lanhub') {
+    // A lanhub window runs LanHub: ask it to hand over. It saves and lets go, then joins VS Code (it keeps working).
+    if (await requestHandover(dataDir)) {
+      for (let i = 0; i < 40 && startError; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        chat.reload(); // the chats it wrote meanwhile
+        startError = await chat.start();
+      }
+    }
+    if (startError) startError = 'LanHub is running in a lanhub window. Type /exit there, then Reload Window to chat here.';
   }
+  if (!startError) await termHost.start('vscode');
   if (config().get<boolean>('lanhub', true)) installLanhub(context, dataDir, port, (s) => console.log(`LanHub: ${s}`));
   update();
 }

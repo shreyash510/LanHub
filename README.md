@@ -95,6 +95,7 @@ hides the video (the sound goes on) · **Ctrl+C** twice closes.
 
 ## Good to know
 
+- **cmd and VS Code together:** open LanHub in either one first. If `lanhub` runs and you open VS Code, LanHub moves into VS Code and the cmd window stays connected. Close VS Code and the cmd window keeps working on its own.
 - **Same network:** everyone must be on the same network. LanHub uses ports `47800` (chat) and `47801` (finding people).
 - **Your messages stay on your computer.** They go straight to the other person's computer, never to a server.
   They are kept in a plain file (not encrypted) in your Windows user folder.

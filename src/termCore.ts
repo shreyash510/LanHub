@@ -133,6 +133,8 @@ export interface TermHooks {
   exit?: () => void;
   /** Clear the screen before the "Microsoft Windows" lines (a real terminal, so it looks like a new cmd). */
   clearFirst?: boolean;
+  /** The window moved over from another LanHub: keep its screen (no clearing, no "Microsoft Windows" lines). */
+  quietStart?: boolean;
   /** Streaming (sound rooms), if it runs here. */
   stream?: () => StreamControl | undefined;
   pin?: (action: 'set' | 'off', pin?: string) => Promise<string>;
@@ -323,8 +325,11 @@ export class TermCore {
 
   private start() {
     const ver = os.platform() === 'win32' ? os.release() : '10.0.19045';
-    if (this.hooks.clearFirst) this.out.fire('\x1b[2J\x1b[3J\x1b[H');
-    this.out.fire(`Microsoft Windows [Version ${ver}]\r\n(c) Microsoft Corporation. All rights reserved.\r\n\r\n`);
+    if (this.hooks.quietStart) this.out.fire('\r\x1b[J');
+    else {
+      if (this.hooks.clearFirst) this.out.fire('\x1b[2J\x1b[3J\x1b[H');
+      this.out.fire(`Microsoft Windows [Version ${ver}]\r\n(c) Microsoft Corporation. All rights reserved.\r\n\r\n`);
+    }
     // Everything that exists now counts as printed; new messages show as they come.
     for (const c of this.chat.chats()) for (const m of this.chat.messages(c.key)) this.printed.add(m.mid);
     this.cursorRow = 0;

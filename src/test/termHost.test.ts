@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ChatNode, Msg, timing } from '../node';
 import type { MediaText } from '../media/core';
-import { CLI_FILE, CliInfo, readLines, runningIn, send, TermHost, ToCli } from '../termHost';
+import { CLI_FILE, CliInfo, readLines, requestHandover, runningIn, send, TermHost, ToCli } from '../termHost';
 import { FileState } from '../fileState';
 import { Streaming, StreamControl, StreamState } from '../stream';
 
@@ -325,6 +325,55 @@ test('cmd basics: hints, typos stay private, messages show, numbers pick songs a
   assert.doesNotMatch(cli.screen.text, /secret while music/);
   cli.type('/exit\r');
   await until(() => cli.screen.closed, 'closed');
+});
+
+test('handover: VS Code asks a lanhub window to let go; closing says why', async () => {
+  const a = await makeNode('Asha');
+  let handedOver = false;
+  const host = new TermHost(a.n, a.dir, {
+    media: () => media,
+    isLocked: () => false,
+    unlock: async () => ({ ok: true }),
+    changed: () => undefined,
+    handover: async () => {
+      handedOver = true;
+      host.stop('moved');
+      a.n.stop();
+    },
+  });
+  await host.start('lanhub');
+  hosts.push(host);
+  // A second window joined to it is told "moved", so it waits for VS Code instead of closing.
+  const cli = connect(info(a.dir));
+  await until(() => host.count === 1, 'joined');
+  assert.equal(runningIn(a.dir), 'lanhub');
+  assert.equal(await requestHandover(a.dir), true);
+  assert.ok(handedOver, 'the window let go');
+  await until(() => cli.screen.closed, 'joined window told');
+  assert.equal(cli.screen.bye, '');
+  assert.equal(a.n.isRunning, false);
+  assert.equal(fs.existsSync(path.join(a.dir, CLI_FILE)), false, 'cli.json removed, so VS Code can take over');
+  // Nobody to ask: false.
+  assert.equal(await requestHandover(a.dir), false);
+});
+
+test('reload: a stopped node reads store.json again (messages written by the lanhub window)', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const dir = a.dir;
+  a.n.stop();
+  const later = new ChatNode({ dataDir: dir, name: 'Asha in VS Code', port: 0, discoveryPort: false });
+  const before = later.chats().length;
+  // Meanwhile another program (a lanhub window) adds a chat to store.json.
+  const other = new ChatNode({ dataDir: dir, name: 'Asha', port: 0, discoveryPort: false });
+  assert.equal(await other.start(), undefined);
+  other.sendText(`d:${b.n.me.id}`, 'written by lanhub');
+  other.stop();
+  later.reload();
+  assert.ok(later.messages(`d:${b.n.me.id}`).some((m) => m.text === 'written by lanhub'));
+  assert.equal(later.me.name, 'Asha in VS Code', 'the name stays');
+  assert.ok(later.chats().length >= before);
 });
 
 test('cmd screen sharing commands call the existing share controls', async () => {

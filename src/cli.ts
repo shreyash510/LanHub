@@ -87,13 +87,22 @@ function readInfo(dataDir: string): CliInfo | undefined {
   }
 }
 
-/** Resolves false if nothing answers (LanHub is not running). Otherwise it never resolves: lanhub runs until it quits. */
-function attach(info: CliInfo): Promise<boolean> {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** How joining went: none (nothing answers) · closing (the LanHub it joined closed) · moved (that LanHub moves to VS Code). */
+type Joined = 'none' | 'closing' | 'moved';
+
+/**
+ * Join the LanHub that runs (in VS Code or another lanhub window); it draws this window's screen.
+ * Resolves 'none' at once if nothing answers. Otherwise it resolves when that LanHub goes away, so this window
+ * can take over or join the next one (it quits when the person typed /exit or LanHub was locked).
+ */
+function attach(info: CliInfo, opts: { quiet?: boolean; note?: string } = {}): Promise<Joined> {
   return new Promise((resolve) => {
     const socket = net.connect(info.pipe);
     let up = false;
     socket.once('error', () => {
-      if (!up) resolve(false);
+      if (!up) resolve('none');
     });
     socket.setTimeout(3000, () => {
       if (!up) socket.destroy();
@@ -109,19 +118,78 @@ function attach(info: CliInfo): Promise<boolean> {
         quit(older, 1);
         return;
       }
-      send(socket, { t: 'hello', key: info.key, cols: stdout.columns, cwd: process.cwd() });
+      send(socket, { t: 'hello', key: info.key, cols: stdout.columns, cwd: process.cwd(), quiet: opts.quiet, note: opts.note });
       rawOn();
-      stdin.on('data', (d: string) => send(socket, { t: 'in', d }));
-      stdout.on('resize', () => send(socket, { t: 'cols', n: stdout.columns }));
-      let byeText: string | undefined;
+      const onData = (d: string) => send(socket, { t: 'in', d });
+      const onResize = () => send(socket, { t: 'cols', n: stdout.columns });
+      stdin.on('data', onData);
+      stdout.on('resize', onResize);
+      let bye: { text?: string; reason?: string } | undefined;
       readLines(socket, (m) => {
         const msg = m as ToCli;
         if (msg?.t === 'out' && typeof msg.d === 'string') stdout.write(msg.d);
-        else if (msg?.t === 'bye') byeText = typeof msg.text === 'string' ? msg.text : undefined;
+        else if (msg?.t === 'bye') bye = { text: typeof msg.text === 'string' ? msg.text : undefined, reason: msg.reason };
       });
-      socket.on('close', () => quit(byeText));
+      socket.on('close', () => {
+        stdin.removeListener('data', onData);
+        stdout.removeListener('resize', onResize);
+        // The person typed /exit, or LanHub was locked: this window closes.
+        // (An older LanHub sends no reason: no text meant /exit.)
+        const reason = bye?.reason ?? (bye && !/was closed/.test(bye.text ?? '') ? 'exit' : undefined);
+        if (reason === 'exit' || reason === 'locked') return quit(bye?.text);
+        // VS Code was closed (or went away): take over. Moved: join VS Code once it runs.
+        resolve(reason === 'moved' ? 'moved' : 'closing');
+      });
     });
   });
+}
+
+/** Closing the cmd window: whatever runs now cleans up (set by standalone). */
+let onWindowClose: (() => void) | undefined;
+
+const MOVED_NOTE = 'LanHub moved to VS Code: this window is connected to it now.';
+const CLOSED_NOTE = 'LanHub in VS Code was closed: this window keeps working.';
+
+/**
+ * Join the running LanHub, or run it here. It goes on when things change: VS Code closes (this window takes
+ * over, or joins the window that did), or VS Code starts while this window runs LanHub (it moves to VS Code,
+ * and this window joins it). So whichever is opened, LanHub works there.
+ */
+async function run(dataDir: string, port: number) {
+  let quiet = false;
+  let note: string | undefined;
+  /** Until this time, only VS Code is joined (it is taking LanHub over). */
+  let waitForVsCode = 0;
+  for (let tries = 0; tries < 80; tries++) {
+    const info = readInfo(dataDir);
+    const waiting = Date.now() < waitForVsCode;
+    if (info && (!waiting || info.kind === 'vscode')) {
+      const r = await attach(info, { quiet, note });
+      if (r !== 'none') {
+        quiet = true;
+        tries = 0;
+        note = r === 'moved' ? MOVED_NOTE : CLOSED_NOTE;
+        waitForVsCode = r === 'moved' ? Date.now() + 15_000 : 0;
+        continue;
+      }
+    }
+    if (waiting) {
+      await sleep(250);
+      continue;
+    }
+    const s = await standalone(dataDir, port, { quiet, note });
+    if (s === 'busy') {
+      // Another window (or VS Code) just took the port: join it in a moment.
+      await sleep(400);
+      continue;
+    }
+    // VS Code took LanHub over: join it.
+    quiet = true;
+    tries = 0;
+    note = MOVED_NOTE;
+    waitForVsCode = Date.now() + 15_000;
+  }
+  quit('LanHub is already running on this computer, but this window cannot reach it.\r\nClose the other one, then type lanhub again.', 1);
 }
 
 // ── Run LanHub here ──
@@ -185,19 +253,21 @@ function olderHostNote(info: CliInfo, mine: string): string | undefined {
     : `VS Code runs LanHub ${theirs}, older than this lanhub (${mine}).\r\nIn VS Code: install the new LanHub (.vsix) and Reload Window (or close VS Code), then type lanhub again.`;
 }
 
-async function standalone(dataDir: string, port: number) {
+/**
+ * Run LanHub in this window. Resolves 'busy' at once when LanHub runs elsewhere already (the port is taken), and
+ * 'moved' when VS Code took it over (this window then joins VS Code). /exit and closing the window quit.
+ */
+async function standalone(dataDir: string, port: number, opts: { quiet?: boolean; note?: string } = {}): Promise<'busy' | 'moved'> {
   const version = myVersion();
   const chat = new ChatNode({ dataDir, name: myName(dataDir), port, discoveryPort: port + 1, version });
   const error = await chat.start();
   if (error) {
-    return quit(
-      /already open|EADDRINUSE/.test(error)
-        ? 'LanHub is already running on this computer (in VS Code or another lanhub), but lanhub cannot reach it.\r\n' +
-            'Update LanHub in VS Code and Reload Window, or close the other one, then type lanhub again.'
-        : error,
-      1
-    );
+    if (/already open|EADDRINUSE/.test(error)) return 'busy';
+    quit(error, 1);
+    return 'busy';
   }
+  let moved: (r: 'moved') => void = () => undefined;
+  const done = new Promise<'moved'>((r) => (moved = r));
 
   // Colleagues get updates from this computer also while only lanhub runs (the same signed copy VS Code shares).
   const shared = loadSharedUpdate(dataDir);
@@ -298,24 +368,39 @@ async function standalone(dataDir: string, port: number) {
     isLocked: () => !lock.isUnlocked(),
     unlock: (pin) => lock.unlock(pin),
     changed: () => undefined,
+    handover: () => handOver(),
   });
   await host.start('lanhub');
 
   let closing = false;
-  const close = (text?: string) => {
-    if (closing) return;
+  /** Stop everything here: LanHub saves, says goodbye on the network and frees the port. */
+  const shutDown = (reason: 'closing' | 'moved') => {
     closing = true;
+    clearTimeout(timer);
     core?.end();
-    host.stop();
+    host.stop(reason);
     streaming.dispose();
     screenSharing.dispose();
     media.dispose();
     chat.stop();
+    stdin.removeListener('data', onData);
+    stdout.removeListener('resize', onResize);
+  };
+  const close = (text?: string) => {
+    if (closing) return;
+    shutDown('closing');
     // Let "gone" reach the network before leaving.
     setTimeout(() => quit(text), 200);
   };
-  process.on('SIGHUP', () => close()); // the window was closed
-  process.on('SIGBREAK', () => close());
+  /** VS Code is starting: hand LanHub over (the music and sound rooms stop), then join VS Code. */
+  const handOver = async () => {
+    if (closing) return;
+    core?.notice('VS Code is opening LanHub: it moves there, and this window stays connected...');
+    shutDown('moved');
+    await sleep(150);
+    moved('moved');
+  };
+  onWindowClose = () => close(); // the cmd window was closed
 
   let timer: NodeJS.Timeout | undefined;
   const update = () => {
@@ -341,7 +426,8 @@ async function standalone(dataDir: string, port: number) {
       write: (s) => stdout.write(s),
       cwdPath: () => process.cwd(),
       exit: () => close(),
-      clearFirst: true,
+      clearFirst: !opts.quiet,
+      quietStart: !!opts.quiet,
       stream: () => streaming,
       sharing: screenSharing,
       pin: async (action, value) => {
@@ -356,20 +442,23 @@ async function standalone(dataDir: string, port: number) {
       update: updateFromColleague,
     });
     core.setColumns(stdout.columns || 80);
-    stdout.on('resize', () => core?.setColumns(stdout.columns || 80));
     core.begin(undefined);
+    if (opts.note) core.notice(opts.note);
   };
+  const onResize = () => core?.setColumns(stdout.columns || 80);
+  stdout.on('resize', onResize);
 
   rawOn();
-  if (lock.isUnlocked()) {
-    begin();
-    stdin.on('data', (d: string) => core?.input(d));
-  } else {
-    stdout.write('\x1b[2J\x1b[3J\x1b[H');
-    const ask = new PinAsk((s) => stdout.write(s), (pin) => lock.unlock(pin), begin, () => close());
+  let ask: PinAsk | undefined;
+  const onData = (d: string) => (core ? core.input(d) : ask?.input(d));
+  stdin.on('data', onData);
+  if (lock.isUnlocked()) begin();
+  else {
+    if (!opts.quiet) stdout.write('\x1b[2J\x1b[3J\x1b[H');
+    ask = new PinAsk((s) => stdout.write(s), (pin) => lock.unlock(pin), begin, () => close());
     ask.start();
-    stdin.on('data', (d: string) => (core ? core.input(d) : ask.input(d)));
   }
+  return done;
 }
 
 async function main() {
@@ -383,9 +472,11 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  const info = readInfo(a.data);
-  if (info && (await attach(info))) return;
-  await standalone(a.data, a.port);
+  // Closing the cmd window: LanHub (if it runs here) saves and says goodbye first.
+  const windowClosed = () => (onWindowClose ? onWindowClose() : quit());
+  process.on('SIGHUP', windowClosed);
+  process.on('SIGBREAK', windowClosed);
+  await run(a.data, a.port);
 }
 
 void main().catch((e) => quit(`lanhub: ${(e as Error).message}`, 1));
