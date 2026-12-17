@@ -2,6 +2,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { MediaText } from './media/core';
 import { ChatNode, FileRef, Msg } from './node';
+import type { GameId, RoomView, ZoneAction } from './zone';
 import type { StreamControl, StreamState } from './stream';
 
 /** Something /play <number> can play: from /youtube or /media. */
@@ -50,6 +51,12 @@ const COMMANDS = [
   ['/send', '<path>', 'send a file or image in this chat'],
   ['/files', '', 'list files in this chat'],
   ['/get', '<number>', 'download a file (opens images)'],
+  ['/zone', '', 'list Zone rooms and show your board'],
+  ['/play', 'chess|ttt|ludo|snake [@name]', 'join a room or open a game room'],
+  ['/roll', '', 'roll the Ludo dice'],
+  ['/move', '<square|1-9|piece>', 'make a game move'],
+  ['/up', '/down', 'turn your Snake'],
+  ['/left', '/right', 'turn your Snake'],
   ['/chats', '', 'list chats, then type a number'],
   ['/open', '<number|name>', 'switch chat'],
   ['/card', '', 'show the video'],
@@ -80,6 +87,8 @@ const HELP = [
   '  /name <name>  /profile  /notify on|off  /pin set|off',
   '  /group new|add|kick|leave  /reply n  /edit n  /del n  /react n <emoji>',
   '  /send <path>  /files  /get n',
+  '  /zone lists rooms  /play chess|ttt|ludo|snake [@name]',
+  '  in a game: e2e4, 1-9, /roll, /move 1, /up /down /left /right',
   '  Esc       clear the screen and hide the video',
 ];
 
@@ -474,6 +483,7 @@ export class TermCore {
       void this.command('/youtube ' + t).catch((e) => this.print([`  ${(e as Error).message}`]));
       return;
     }
+    if (this.zoneText(t)) return;
     if (!this.key) return;
     this.typingSent = 0;
     this.chat.sendTyping(this.key, false);
@@ -517,6 +527,14 @@ export class TermCore {
       }
       case 'group':
         return this.groupCommand(arg);
+      case 'zone':
+        return this.zoneCommand();
+      case 'roll':
+        return this.zoneAction({ a: 'roll' });
+      case 'move':
+        return this.zoneMove(arg);
+      case 'up': case 'down': case 'left': case 'right':
+        return this.zoneAction({ a: 'turn', d: ({ up: 'u', down: 'd', left: 'l', right: 'r' } as const)[word.toLowerCase() as 'up' | 'down' | 'left' | 'right'] });
       case 'reply': {
         const [n, ...words] = arg.split(/\s+/);
         const m = this.numberedMessages()[Number(n) - 1];
@@ -614,6 +632,8 @@ export class TermCore {
         this.enterMedia();
         return this.showMedia();
       case 'play': {
+        const [gameWord] = arg.toLowerCase().split(/\s+/);
+        if (['chess', 'ttt', 'ludo', 'snake', 'tic-tac-toe'].includes(gameWord)) return this.playZone(arg);
         if (!arg) {
           media.control('resume');
           return this.print(['  playing']);
@@ -726,6 +746,118 @@ export class TermCore {
       return this.print([`${sub === 'add' ? 'added' : 'removed'} ${clean(person.name)}`]);
     }
     return this.print(['  /group new <name> [@person ...]  /group add|kick @name  /group leave']);
+  }
+
+  private zoneCommand() {
+    const state = this.chat.zoneState();
+    const lines = state.rooms.length
+      ? state.rooms.map((r, i) => `  ${i + 1}. ${clean(r.game)} ${clean(r.name)} — ${clean(this.chat.nameOf(r.owner))}: ${r.state}, ${r.players.join(', ') || 'waiting'}${r.open ? '  open' : ''}`)
+      : ['  no rooms yet. /play chess|ttt|ludo|snake opens one'];
+    if (state.note) lines.push(`  ${clean(state.note)}`);
+    if (state.room) lines.push('', ...this.zoneBoard(state.room));
+    return this.print(lines);
+  }
+
+  private async playZone(arg: string) {
+    const [rawGame, target] = arg.split(/\s+/);
+    const game = (rawGame === 'tic-tac-toe' ? 'ttt' : rawGame) as GameId;
+    const name = (target ?? '').replace(/^@/, '').toLowerCase();
+    if (name) {
+      const person = this.chat.contacts().find((p) => p.name.toLowerCase() === name || p.name.toLowerCase().startsWith(name));
+      const room = this.chat.zoneState().rooms.find((r) => r.game === game && person && r.owner === person.id && r.open);
+      if (room) {
+        await this.chat.zoneAct({ a: 'join', id: room.id });
+        return this.zoneCommand();
+      }
+    }
+    this.chat.createRoom('random', game, game === 'ludo' || game === 'snake' ? 2 : 4);
+    const state = this.chat.zoneState();
+    return this.print([
+      `  opened a ${game} room${name ? ` for @${clean(target!.replace(/^@/, ''))}` : ''}. It is visible in /zone; they can join there.`,
+      ...this.zoneBoard(state.room).slice(1),
+    ]);
+  }
+
+  private async zoneAction(action: ZoneAction) {
+    const state = this.chat.zoneState();
+    if (!state.room) return this.print(['  no game open. /zone lists rooms; /play <game> opens one.']);
+    await this.chat.zoneAct(action);
+    return this.zoneCommand();
+  }
+
+  private async zoneMove(arg: string) {
+    const room = this.chat.zoneState().room;
+    if (!room || !arg) return this.print(['  /move e2e4  /move 1-9  /move <Ludo piece 1-4>']);
+    if (room.game === 'chess') return this.zoneText(arg);
+    if (room.game === 'ttt' && /^[1-9]$/.test(arg)) {
+      const n = Number(arg) - 1;
+      await this.chat.zoneAct({ a: 'move', from: n, to: n, n: room.moves.length });
+      return this.zoneCommand();
+    }
+    if (room.game === 'ludo' && /^[1-4]$/.test(arg)) {
+      await this.chat.zoneAct({ a: 'move', from: Number(arg) - 1, to: 0, n: room.moves.length });
+      return this.zoneCommand();
+    }
+    return this.print(['  chess: /move e2e4  ·  tic-tac-toe: /move 1-9  ·  Ludo: /roll then /move 1-4']);
+  }
+
+  private zoneText(text: string): boolean {
+    const room = this.chat.zoneState().room;
+    if (!room || room.state !== 'playing') return false;
+    if (room.game === 'chess') {
+      const m = /^([a-h][1-8])([a-h][1-8])([qrbn])?$/i.exec(text.trim());
+      if (!m) return false;
+      const square = (s: string) => (8 - Number(s[1])) * 8 + s[0].toLowerCase().charCodeAt(0) - 97;
+      void this.chat.zoneAct({ a: 'move', from: square(m[1]), to: square(m[2]), promo: m[3], n: room.moves.length });
+      this.print([`  move ${text.toLowerCase()} sent`, ...this.zoneBoard(room)]);
+      return true;
+    }
+    if (room.game === 'ttt' && /^[1-9]$/.test(text.trim())) {
+      const n = Number(text) - 1;
+      void this.chat.zoneAct({ a: 'move', from: n, to: n, n: room.moves.length });
+      this.print([`  square ${text} sent`, ...this.zoneBoard(room)]);
+      return true;
+    }
+    if (room.game === 'ludo') {
+      if (/^roll$/i.test(text)) { void this.chat.zoneAct({ a: 'roll' }); this.print(['  rolled', ...this.zoneBoard(room)]); return true; }
+      const m = /^move\s+([1-4])$/i.exec(text.trim());
+      if (m) { void this.zoneActLudo(room, Number(m[1]) - 1); return true; }
+    }
+    if (room.game === 'snake' && /^(up|down|left|right)$/i.test(text.trim())) {
+      const d = ({ up: 'u', down: 'd', left: 'l', right: 'r' } as const)[text.trim().toLowerCase() as 'up' | 'down' | 'left' | 'right'];
+      void this.chat.zoneAct({ a: 'turn', d });
+      this.print([`  turn ${text.toLowerCase()} sent`, ...this.zoneBoard(room)]);
+      return true;
+    }
+    return false;
+  }
+
+  private async zoneActLudo(room: RoomView, piece: number) {
+    await this.chat.zoneAct({ a: 'move', from: piece, to: 0, n: room.moves.length });
+    this.zoneCommand();
+  }
+
+  private zoneBoard(room?: RoomView): string[] {
+    if (!room) return ['  no active board.'];
+    const border = (left: string, mid: string, right: string) => left + Array.from({ length: 8 }, () => '───').join(mid) + right;
+    if (room.game === 'chess') {
+      const rows = Array.from({ length: 8 }, (_, r) => `  ${8-r} │ ${[...room.board.slice(r*8, r*8+8)].join(' │ ')} │`);
+      return [`  ${room.name} · Chess · ${room.state}`, '  ┌───┬───┬───┬───┬───┬───┬───┬───┐', ...rows.flatMap((line, i) => i < 7 ? [line, '  ├───┼───┼───┼───┼───┼───┼───┼───┤'] : [line]), '  └───┴───┴───┴───┴───┴───┴───┴───┘', '     a   b   c   d   e   f   g   h', `  turn: ${room.turn === 'w' ? 'White' : 'Black'} · enter e2e4`];
+    }
+    if (room.game === 'ttt') {
+      return [`  ${room.name} · Tic-tac-toe`, '  ┌───┬───┬───┐', ...[0,1,2].flatMap((r) => [`  │ ${room.board[r*3] === '.' ? r*3+1 : room.board[r*3]} │ ${room.board[r*3+1] === '.' ? r*3+2 : room.board[r*3+1]} │ ${room.board[r*3+2] === '.' ? r*3+3 : room.board[r*3+2]} │`, ...(r < 2 ? ['  ├───┼───┼───┤'] : [])]), '  └───┴───┴───┘', '  choose 1-9'];
+    }
+    if (room.game === 'ludo') {
+      const l = room.ludo;
+      return [`  ${room.name} · Ludo · ${room.state}`, '  ┌───────────────────────────────────┐', ...(l?.seats.map((seat, i) => `  │ ${seat?.name ?? '—'}: ${l.pieces[i].map((p, n) => `${n+1}:${p}`).join('  ') || 'watching'}${l.turn === i ? `  ${l.dice ? `dice ${l.dice}` : 'your turn'}` : ''}`) ?? []), '  └───────────────────────────────────┘', l ? `  turn: ${l.seats[l.turn]?.name ?? '—'} · /roll, then /move 1-4 (${l.movable.map((x) => x+1).join(', ') || 'no piece yet'})` : '  waiting for players'];
+    }
+    const sn = room.snake;
+    if (!sn) return [`  ${room.name} · Snake · ${room.state}`];
+    const cells = Array.from({ length: sn.w * sn.h }, () => ' ');
+    for (const n of sn.food) cells[n] = '○';
+    sn.snakes.forEach((s) => s?.body.forEach((n, i) => { cells[n] = i ? 'o' : '●'; }));
+    const grid = Array.from({ length: sn.h }, (_, y) => `  │${cells.slice(y*sn.w, (y+1)*sn.w).join('')}│`);
+    return [`  ${room.name} · Snake · ${room.state}${sn.countdown ? ` · starts in ${Math.ceil(sn.countdown/1000)}` : ''}`, `  ┌${'─'.repeat(sn.w)}┐`, ...grid, `  └${'─'.repeat(sn.w)}┘`, '  /up /down /left /right'];
   }
 
   /** My room, the rooms of others (numbered, for /listen), and what I listen to. */

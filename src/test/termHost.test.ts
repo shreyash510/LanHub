@@ -221,6 +221,29 @@ test('cmd profile, groups, message actions, and file commands', async () => {
   await until(() => cli.screen.closed && host.count === 0, 'closed');
 });
 
+test('cmd Zone lists rooms, joins by name, draws a board, and plays tic-tac-toe', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  b.n.createRoom('b', 'ttt');
+  await until(() => a.n.zoneState().rooms.some((r) => r.owner === b.n.me.id), 'room discovery');
+  const host = await makeHost(a.n, a.dir);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+  cli.type('/zone\r');
+  await until(() => cli.screen.text.includes('ttt'), 'room list');
+  cli.type('/play ttt @Bhushan\r');
+  await until(() => a.n.zoneState().room?.state === 'playing', 'joined game');
+  cli.type('/zone\r');
+  await until(() => cli.screen.text.includes('choose 1-9'), 'board shown');
+  assert.match(cli.screen.text, /┌───┬───┬───┐/);
+  cli.type('/move 5\r');
+  await until(() => a.n.zoneState().room?.board[4] === 'X', 'move sent');
+  cli.type('/zone\r');
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed && host.count === 0, 'closed');
+});
+
 test('/stream, /listen, /leave and /volume control the sound rooms', async () => {
   const a = await makeNode('Asha');
   const st: StreamState = { rooms: [{ id: 'r1', name: 'Bhushan', title: 'Lo-fi music', n: 2, listening: false }], volume: 80 };
