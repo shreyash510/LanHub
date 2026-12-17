@@ -133,6 +133,8 @@ export class TermCore {
   private printed = new Set<string>();
   private picks: Pick[] = [];
   private replyTo?: string;
+  private pinPrompt = false;
+  private pinBuffer = '';
   private typingSent = 0;
   /** chat: messages show and typing sends · yt: YouTube only, the chat is cut off. */
   mode: 'chat' | 'yt' = 'chat';
@@ -161,6 +163,8 @@ export class TermCore {
     if (this.key) this.chat.sendTyping(this.key, false);
     this.ready = false;
     this.buf = '';
+    this.pinPrompt = false;
+    this.pinBuffer = '';
   }
 
   /** While open: switch chat, or into media mode. */
@@ -283,7 +287,7 @@ export class TermCore {
   private lineOf(m: Msg, tag = ''): string[] {
     const me = m.from === this.chat.me.id;
     if (m.system) return [`  ${tag}${clean(m.text)}`];
-    const ticks = me && !m.system ? (m.pending?.length ? ' ✓' : m.seenBy?.length ? ' ✓✓' : ' ✓✓') : '';
+    const ticks = me && !m.system ? (m.pending?.length ? ' ✓' : m.seenBy?.length ? ' ✓✓ seen' : ' ✓✓ delivered') : '';
     const who = (me ? 'you' : clean(m.fromName)) + ' : ';
     let text = m.deleted ? '(deleted)' : m.file ? `[file] ${m.file.name}${m.text ? ' ' + m.text : ''}` : m.text;
     text = text.split('\n').map(clean).join('\n');
@@ -310,6 +314,7 @@ export class TermCore {
   // ── Keys ──
 
   input(data: string) {
+    if (this.pinPrompt) return this.pinInput(data);
     let i = 0;
     while (i < data.length) {
       const ch = data[i];
@@ -528,6 +533,12 @@ export class TermCore {
         const [action, value] = arg.split(/\s+/);
         if ((action !== 'set' && action !== 'off') || (value && !/^\d{4}$/.test(value))) return this.print(['  /pin set [4 digits]  or  /pin off']);
         if (!this.hooks.pin) return this.print(['  PIN setup is unavailable here.']);
+        if (action === 'set' && !value) {
+          this.pinPrompt = true;
+          this.pinBuffer = '';
+          this.out.fire('\r\nPIN: ');
+          return;
+        }
         return this.print([`  ${await this.hooks.pin(action, value)}`]);
       }
       case 'group':
@@ -730,6 +741,33 @@ export class TermCore {
 
   private numberedMessages() {
     return this.key ? this.chat.messages(this.key).filter((m) => !m.system).slice(-20) : [];
+  }
+
+  private pinInput(data: string) {
+    for (const ch of data) {
+      if (ch === '\x03' || ch === '\x1b') {
+        this.pinPrompt = false;
+        this.pinBuffer = '';
+        this.out.fire('\r\nPIN setup cancelled.\r\n' + this.cwd());
+        return;
+      }
+      if (ch === '\r') {
+        const pin = this.pinBuffer;
+        this.pinBuffer = '';
+        this.pinPrompt = false;
+        this.out.fire('\r\n');
+        if (!/^\d{4}$/.test(pin)) return this.print(['  PIN must be exactly 4 digits. Run /pin set to try again.']);
+        void this.hooks.pin?.('set', pin).then((message) => this.print([`  ${message}`])).catch((e) => this.print([`  ${(e as Error).message}`]));
+        return;
+      }
+      if ((ch === '\x7f' || ch === '\b') && this.pinBuffer) {
+        this.pinBuffer = this.pinBuffer.slice(0, -1);
+        this.out.fire('\b \b');
+      } else if (/^\d$/.test(ch) && this.pinBuffer.length < 4) {
+        this.pinBuffer += ch;
+        this.out.fire('*');
+      }
+    }
   }
 
   private groupCommand(arg: string) {

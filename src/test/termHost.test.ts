@@ -64,11 +64,12 @@ const media: MediaText = {
   toggleSaveCurrent: async () => undefined,
 };
 
-async function makeHost(n: ChatNode, dir: string, locked?: { pin: string }, sharing?: NonNullable<ConstructorParameters<typeof TermHost>[2]['sharing']>) {
+async function makeHost(n: ChatNode, dir: string, locked?: { pin: string }, sharing?: NonNullable<ConstructorParameters<typeof TermHost>[2]['sharing']>, pin?: NonNullable<ConstructorParameters<typeof TermHost>[2]['pin']>) {
   let isLocked = !!locked;
   const host = new TermHost(n, dir, {
     media: () => media,
     sharing,
+    pin,
     isLocked: () => isLocked,
     unlock: async (pin) => {
       if (pin === locked?.pin) {
@@ -271,6 +272,26 @@ test('cmd screen sharing commands call the existing share controls', async () =>
   await until(() => calls.includes('allow'), 'allow called');
   cli.type('/share stop\r');
   await until(() => calls.includes('stop'), 'stop called');
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed && host.count === 0, 'closed');
+});
+
+test('/pin set masks entry and sends only the four digit PIN to the lock hook', async () => {
+  const a = await makeNode('Asha');
+  let saved = '';
+  const host = await makeHost(a.n, a.dir, undefined, undefined, async (action, pin) => {
+    assert.equal(action, 'set');
+    saved = pin ?? '';
+    return 'PIN set.';
+  });
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+  cli.type('/pin set\r');
+  await until(() => cli.screen.text.includes('PIN: '), 'pin prompt');
+  cli.type('1234\r');
+  await until(() => saved === '1234' && cli.screen.text.includes('PIN set.'), 'pin saved');
+  assert.match(cli.screen.text, /PIN: \*\*\*\*/);
+  assert.doesNotMatch(cli.screen.text, /PIN: 1234/);
   cli.type('/exit\r');
   await until(() => cli.screen.closed && host.count === 0, 'closed');
 });

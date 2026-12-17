@@ -331,9 +331,9 @@ export async function activate(context: vscode.ExtensionContext) {
       },
       list: () => sharing.shares(),
     },
-    pin: async (action) => {
+    pin: async (action, pin) => {
       if (action === 'set') {
-        const value = await askNewPin('Set PIN', 1, 2);
+        const value = pin ?? await askNewPin('Set PIN', 1, 2);
         if (!value) return 'cancelled';
         await lock.setPin(value);
         mirrorPin(await context.secrets.get(PIN_KEY));
