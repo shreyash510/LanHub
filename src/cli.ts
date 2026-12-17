@@ -331,7 +331,7 @@ async function standalone(dataDir: string, port: number) {
     });
     core.setColumns(stdout.columns || 80);
     stdout.on('resize', () => core?.setColumns(stdout.columns || 80));
-    core.begin(chat.chats()[0]?.key);
+    core.begin(undefined);
   };
 
   rawOn();

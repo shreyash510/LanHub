@@ -115,6 +115,12 @@ test('vschat connects to the running LAN Chess, chats and uses the / commands', 
   const cli = connect(info(a.dir));
   await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
   assert.match(cli.screen.text, /Microsoft Windows/);
+  assert.match(cli.screen.text, /no chat selected/);
+  assert.doesNotMatch(cli.screen.text, /you : hello from vs code/);
+  cli.type('/chat\r');
+  await until(() => cli.screen.text.includes('type the number'), 'chat picker');
+  cli.type('1\r');
+  await until(() => cli.screen.text.includes('now in: Bhushan'), 'chat selected explicitly');
   assert.match(cli.screen.text, /you : hello from vs code/);
   await until(() => host.count === 1, 'counted');
 
@@ -199,6 +205,10 @@ test('cmd profile, groups, message actions, and file commands', async () => {
   await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
   cli.type('/profile\r');
   await until(() => cli.screen.text.includes('seen receipts:'), 'profile');
+  cli.type('/chat\r');
+  await until(() => cli.screen.text.includes('type the number'), 'chat picker');
+  cli.type('1\r');
+  await until(() => cli.screen.text.includes('now in: Bhushan'), 'chat selected');
   cli.type('/name TerminalAsha\r');
   await until(() => a.n.me.name === 'TerminalAsha', 'rename');
   cli.type('/reply 1 hello back\r');

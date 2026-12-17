@@ -247,7 +247,7 @@ export class TermHost {
             sharing: this.hooks.sharing,
           });
           if (typeof msg.cols === 'number') client.core.setColumns(msg.cols);
-          client.core.begin(this.chat.chats()[0]?.key);
+          client.core.begin(undefined);
           this.hooks.changed();
         };
         if (this.hooks.isLocked()) {

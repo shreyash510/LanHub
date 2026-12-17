@@ -280,7 +280,9 @@ export class TermCore {
               ...this.chat.messages(this.key).slice(-20).flatMap((m) => this.lineOf(m)),
               `  chat: ${clean(this.chat.summary(this.key)?.title ?? '')}   (/chat to pick another chat, /help for all)`,
             ]
-          : ['  no chats yet. People show up when they open LAN Chess on the same network. /chat lists them.'];
+          : this.chat.chats().length
+            ? ['  no chat selected. Type /chat to choose one, or /youtube or /media.']
+            : ['  no chats yet. People show up when they open LAN Chess on the same network. /chat lists them.'];
     this.out.fire(lines.map((l) => l + '\r\n').join('') + this.cwd());
   }
 
@@ -494,7 +496,7 @@ export class TermCore {
       return;
     }
     if (this.zoneText(t)) return;
-    if (!this.key) return;
+    if (!this.key) return this.print(['  choose a chat with /chat, or open /youtube or /media']);
     this.typingSent = 0;
     this.chat.sendTyping(this.key, false);
     const m = this.chat.sendText(this.key, text, this.replyTo);
