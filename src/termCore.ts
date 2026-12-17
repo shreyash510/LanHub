@@ -1,6 +1,7 @@
 import * as os from 'os';
+import * as path from 'path';
 import type { MediaText } from './media/core';
-import { ChatNode, Msg } from './node';
+import { ChatNode, FileRef, Msg } from './node';
 import type { StreamControl, StreamState } from './stream';
 
 /** Something /play <number> can play: from /youtube or /media. */
@@ -37,6 +38,18 @@ const COMMANDS = [
   ['/fwd', '[sec]', 'jump forward (10 s)'],
   ['/back', '[sec]', 'jump back (10 s)'],
   ['/chat', '[number|name]', 'pick a chat (person or group) and go there'],
+  ['/name', '[name]', 'show or change your name'],
+  ['/profile', '', 'show profile and settings'],
+  ['/notify', 'on|off', 'turn notifications on or off'],
+  ['/pin', 'set|off', 'set or remove your four digit PIN'],
+  ['/group', 'new|add|kick|leave', 'make and manage groups'],
+  ['/reply', '<number> <text>', 'reply to a recent message'],
+  ['/edit', '<number> <text>', 'edit one of your recent messages'],
+  ['/del', '<number>', 'delete one of your recent messages'],
+  ['/react', '<number> <emoji>', 'react to a recent message'],
+  ['/send', '<path>', 'send a file or image in this chat'],
+  ['/files', '', 'list files in this chat'],
+  ['/get', '<number>', 'download a file (opens images)'],
   ['/chats', '', 'list chats, then type a number'],
   ['/open', '<number|name>', 'switch chat'],
   ['/card', '', 'show the video'],
@@ -64,6 +77,9 @@ const HELP = [
   '            /now  /next  /skip (the ad)  /save  /card (show the video)  /audio (sound only)  /media',
   '  /stream   sound rooms: /stream (the rooms)  /stream start lofi  /stream stop',
   '            /listen 1  /leave  /volume 60',
+  '  /name <name>  /profile  /notify on|off  /pin set|off',
+  '  /group new|add|kick|leave  /reply n  /edit n  /del n  /react n <emoji>',
+  '  /send <path>  /files  /get n',
   '  Esc       clear the screen and hide the video',
 ];
 
@@ -82,6 +98,9 @@ export interface TermHooks {
   clearFirst?: boolean;
   /** Streaming (sound rooms), if it runs here. */
   stream?: () => StreamControl | undefined;
+  pin?: (action: 'set' | 'off', pin?: string) => Promise<string>;
+  notify?: (on: boolean) => Promise<void>;
+  getFile?: (file: FileRef, open: boolean) => Promise<string>;
 }
 
 /**
@@ -99,6 +118,7 @@ export class TermCore {
   /** Messages already printed (by id). */
   private printed = new Set<string>();
   private picks: Pick[] = [];
+  private replyTo?: string;
   private typingSent = 0;
   /** chat: messages show and typing sends · yt: YouTube only, the chat is cut off. */
   mode: 'chat' | 'yt' = 'chat';
@@ -249,12 +269,13 @@ export class TermCore {
   private lineOf(m: Msg, tag = ''): string[] {
     const me = m.from === this.chat.me.id;
     if (m.system) return [`  ${tag}${clean(m.text)}`];
+    const ticks = me && !m.system ? (m.pending?.length ? ' ✓' : m.seenBy?.length ? ' ✓✓' : ' ✓✓') : '';
     const who = (me ? 'you' : clean(m.fromName)) + ' : ';
     let text = m.deleted ? '(deleted)' : m.file ? `[file] ${m.file.name}${m.text ? ' ' + m.text : ''}` : m.text;
     text = text.split('\n').map(clean).join('\n');
     const first = this.cwd() + tag + who;
     const pad = ' '.repeat(width(first));
-    return text.split('\n').map((t, i) => (i === 0 ? first + t : pad + t));
+    return text.split('\n').map((t, i) => (i === 0 ? first + t + ticks + (m.edited ? ' (edited)' : '') : pad + t));
   }
 
   /** New messages since last time (call after any change). */
@@ -456,7 +477,8 @@ export class TermCore {
     if (!this.key) return;
     this.typingSent = 0;
     this.chat.sendTyping(this.key, false);
-    const m = this.chat.sendText(this.key, text);
+    const m = this.chat.sendText(this.key, text, this.replyTo);
+    this.replyTo = undefined;
     if (m) this.printed.add(m.mid);
     this.out.fire('\r\x1b[K' + this.cwd() + 'you : ' + clean(text) + '\r\n' + this.cwd());
   }
@@ -473,6 +495,75 @@ export class TermCore {
         return this.print([...(this.hooks.show ? HELP : HELP.map((l) => l.replace('  /show (back to the normal chat)', '  /exit (close)'))), '', ...this.commandList(this.commands())]);
       case 'chats':
         return this.askChat();
+      case 'name': {
+        if (!arg) return this.print([`  your name: ${clean(this.chat.me.name)}. Use /name <new name>`]);
+        this.chat.setName(arg);
+        return this.print([`  your name is now ${clean(this.chat.me.name)}`]);
+      }
+      case 'profile':
+      case 'settings':
+        return this.print([`  name: ${clean(this.chat.me.name)}`, `  seen receipts: ${this.chat.readReceipts ? 'on' : 'off'}`, '  /name <name>  /notify on|off  /pin set|off']);
+      case 'notify': {
+        const on = arg.toLowerCase();
+        if (on !== 'on' && on !== 'off') return this.print(['  /notify on|off']);
+        await this.hooks.notify?.(on === 'on');
+        return this.print([`  notifications ${on}`]);
+      }
+      case 'pin': {
+        const [action, value] = arg.split(/\s+/);
+        if ((action !== 'set' && action !== 'off') || (value && !/^\d{4}$/.test(value))) return this.print(['  /pin set [4 digits]  or  /pin off']);
+        if (!this.hooks.pin) return this.print(['  PIN setup is unavailable here.']);
+        return this.print([`  ${await this.hooks.pin(action, value)}`]);
+      }
+      case 'group':
+        return this.groupCommand(arg);
+      case 'reply': {
+        const [n, ...words] = arg.split(/\s+/);
+        const m = this.numberedMessages()[Number(n) - 1];
+        const body = words.join(' ').trim();
+        if (!m || !body || !this.key) return this.print(['  /reply <message number> <text>']);
+        const sent = this.chat.sendText(this.key, body, m.mid);
+        if (sent) this.printed.add(sent.mid);
+        return this.print([`  you : ${clean(body)}  (reply to ${clean(m.fromName)})`]);
+      }
+      case 'edit': {
+        const [n, ...words] = arg.split(/\s+/);
+        const m = this.numberedMessages()[Number(n) - 1];
+        const body = words.join(' ').trim();
+        if (!m || !body || !this.key || !this.chat.editMsg(this.key, m.mid, body)) return this.print(['  /edit <your message number> <new text>']);
+        return this.print(['  message edited']);
+      }
+      case 'del': {
+        const m = this.numberedMessages()[Number(arg) - 1];
+        if (!m || !this.key || !this.chat.deleteForEveryone(this.key, m.mid)) return this.print(['  /del <your message number>']);
+        return this.print(['  message deleted for everyone']);
+      }
+      case 'react': {
+        const [n, emoji] = arg.split(/\s+/);
+        const m = this.numberedMessages()[Number(n) - 1];
+        if (!m || !emoji || !this.key) return this.print(['  /react <message number> <emoji>']);
+        this.chat.react(this.key, m.mid, emoji);
+        return this.print([`  reacted ${clean(emoji)}`]);
+      }
+      case 'send': {
+        if (!arg || !this.key) return this.print(['  /send <path> (in an open chat)']);
+        try {
+          const sent = await this.chat.sendFile(this.key, arg.replace(/^['"]|['"]$/g, ''));
+          this.printed.add(sent.mid);
+          return this.print([`  sent ${clean(sent.file?.name ?? path.basename(arg))}`]);
+        } catch (e) { return this.print([`  ${(e as Error).message}`]); }
+      }
+      case 'files': {
+        const list = this.numberedMessages().filter((m) => !!m.file);
+        return this.print(list.length ? list.map((m) => `  ${this.numberedMessages().indexOf(m) + 1}. ${clean(m.file!.name)}  ${m.file!.size} bytes`) : ['  no files in this chat']);
+      }
+      case 'get': {
+        const m = this.numberedMessages()[Number(arg) - 1];
+        if (!m?.file) return this.print(['  /get <file number> (see /files)']);
+        if (!this.hooks.getFile) return this.print(['  file downloads are unavailable here']);
+        try { return this.print([await this.hooks.getFile(m.file, /\.(png|jpe?g|gif|webp|bmp)$/i.test(m.file.name))]); }
+        catch (e) { return this.print([`  ${(e as Error).message}`]); }
+      }
       case 'open': {
         if (!arg) return this.askChat();
         const c = this.findChat(arg);
@@ -601,6 +692,41 @@ export class TermCore {
   }
 
   // ── Streaming (sound rooms) ──
+
+  private numberedMessages() {
+    return this.key ? this.chat.messages(this.key).filter((m) => !m.system).slice(-20) : [];
+  }
+
+  private groupCommand(arg: string) {
+    const [sub, ...words] = arg.split(/\s+/);
+    const rest = words.join(' ').trim();
+    const resolve = (name: string) => {
+      const q = name.replace(/^@/, '').toLowerCase();
+      const people = this.chat.contacts();
+      return people.find((p) => p.name.toLowerCase() === q) ?? people.find((p) => p.name.toLowerCase().startsWith(q));
+    };
+    if (sub === 'new') {
+      const at = rest.indexOf('@');
+      const name = (at < 0 ? rest : rest.slice(0, at)).trim();
+      const names = at < 0 ? [] : [...rest.slice(at).matchAll(/@([^\s,]+)/g)].map((m) => m[1]);
+      if (!name) return this.print([`  /group new <name> [@person ...]`, `  people: ${this.chat.contacts().map((p) => p.name).join(', ')}`]);
+      const ids = names.map(resolve).filter((p): p is NonNullable<typeof p> => !!p).map((p) => p.id);
+      const key = this.chat.createGroup(name, ids);
+      this.goTo({ key, title: this.chat.summary(key)?.title ?? name });
+      return;
+    }
+    if (!this.key?.startsWith('g:')) return this.print(['  open a group first. /group new <name> [@person ...]']);
+    const gid = this.key.slice(2);
+    if (sub === 'leave') { this.chat.leaveGroup(gid); this.key = undefined; return this.print(['  left the group']); }
+    if (sub === 'add' || sub === 'kick') {
+      const person = resolve(rest);
+      if (!person) return this.print([`  /group ${sub} @name`, `  people: ${this.chat.contacts().map((p) => p.name).join(', ')}`]);
+      if (sub === 'add') this.chat.addMembers(gid, [person.id]);
+      else this.chat.removeMembers(gid, [person.id]);
+      return this.print([`${sub === 'add' ? 'added' : 'removed'} ${clean(person.name)}`]);
+    }
+    return this.print(['  /group new <name> [@person ...]  /group add|kick @name  /group leave']);
+  }
 
   /** My room, the rooms of others (numbered, for /listen), and what I listen to. */
   private streamLines(st: StreamState): string[] {

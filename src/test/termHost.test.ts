@@ -185,6 +185,42 @@ test('/chat shows a numbered list; a number or a name goes into that chat', asyn
   await until(() => cli.screen.closed, 'closed');
 });
 
+test('cmd profile, groups, message actions, and file commands', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const key = `d:${b.n.me.id}`;
+  a.n.sendText(key, 'first');
+  await until(() => b.n.messages(`d:${a.n.me.id}`).some((m) => m.text === 'first'), 'initial message');
+  const host = await makeHost(a.n, a.dir);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+  cli.type('/profile\r');
+  await until(() => cli.screen.text.includes('seen receipts:'), 'profile');
+  cli.type('/name TerminalAsha\r');
+  await until(() => a.n.me.name === 'TerminalAsha', 'rename');
+  cli.type('/reply 1 hello back\r');
+  await until(() => b.n.messages(`d:${a.n.me.id}`).some((m) => m.text === 'hello back' && m.replyTo?.text === 'first'), 'reply sent');
+  const own = a.n.messages(key).find((m) => m.text === 'hello back')!;
+  cli.type('/edit 2 changed\r');
+  await until(() => a.n.messages(key).some((m) => m.text === 'changed' && m.edited), 'edit sent');
+  cli.type('/react 1 👍\r');
+  await until(() => a.n.messages(key)[0].reactions?.[a.n.me.id] === '👍' ? true : false, 'reaction sent');
+  cli.type('/del 2\r');
+  await until(() => a.n.messages(key).find((m) => m.mid === own.mid)?.deleted === true, 'delete sent');
+
+  cli.type('/group new Weekend @Bhushan\r');
+  await until(() => a.n.chats().some((c) => c.kind === 'group' && c.title === 'Weekend'), 'group created');
+  const group = a.n.chats().find((c) => c.kind === 'group')!;
+  cli.type('/group kick @Bhushan\r');
+  await until(() => a.n.groupMembers(group.key.slice(2)).length === 1, 'member kicked');
+  cli.type('/help\r');
+  await until(() => cli.screen.text.includes('/send'), 'commands in help');
+  assert.match(cli.screen.text, /\/reply/);
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed && host.count === 0, 'closed');
+});
+
 test('/stream, /listen, /leave and /volume control the sound rooms', async () => {
   const a = await makeNode('Asha');
   const st: StreamState = { rooms: [{ id: 'r1', name: 'Bhushan', title: 'Lo-fi music', n: 2, listening: false }], volume: 80 };

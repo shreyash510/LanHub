@@ -3,6 +3,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import * as tty from 'tty';
+import { execFile } from 'child_process';
 import { ensureElectron } from './electronRuntime';
 import { FileState } from './fileState';
 import { createMediaCore } from './media/core';
@@ -129,9 +130,19 @@ function pinSecrets(dataDir: string): SecretStore {
         return undefined;
       }
     },
-    store: async () => undefined,
-    delete: async () => undefined,
+    store: async (_key, pin) => fs.writeFileSync(file, JSON.stringify({ pin })),
+    delete: async () => { fs.rmSync(file, { force: true }); },
   };
+}
+
+async function getFile(chat: ChatNode, dataDir: string, file: import('./node').FileRef, open: boolean) {
+  const dir = path.join(dataDir, 'received');
+  await fs.promises.mkdir(dir, { recursive: true });
+  const safe = path.basename(file.name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  const target = path.join(dir, `${Date.now()}-${safe}`);
+  await chat.downloadFile(file, target);
+  if (open) execFile('explorer.exe', [target], { windowsHide: true });
+  return `saved ${target}${open ? ' (opened)' : ''}`;
 }
 
 function myName(dataDir: string): string {
@@ -218,6 +229,14 @@ async function standalone(dataDir: string, port: number) {
   const host = new TermHost(chat, dataDir, {
     media: () => media.text,
     stream: () => streaming,
+    pin: async (action, value) => {
+      if (action === 'off') { await lock.removePin(); return 'PIN removed.'; }
+      if (!value) return 'use /pin set <4 digits> here; the PIN is stored as a salted hash.';
+      await lock.setPin(value);
+      return 'PIN set.';
+    },
+    notify: async (on) => { await cliState.update('cli.notify', on); },
+    getFile: (file, open) => getFile(chat, dataDir, file, open),
     isLocked: () => !lock.isUnlocked(),
     unlock: (pin) => lock.unlock(pin),
     changed: () => undefined,
@@ -257,6 +276,14 @@ async function standalone(dataDir: string, port: number) {
       exit: () => close(),
       clearFirst: true,
       stream: () => streaming,
+      pin: async (action, value) => {
+        if (action === 'off') { await lock.removePin(); return 'PIN removed.'; }
+        if (!value) return 'use /pin set <4 digits> here; the PIN is stored as a salted hash.';
+        await lock.setPin(value);
+        return 'PIN set.';
+      },
+      notify: async (on) => { await cliState.update('cli.notify', on); },
+      getFile: (file, open) => getFile(chat, dataDir, file, open),
     });
     core.setColumns(stdout.columns || 80);
     stdout.on('resize', () => core?.setColumns(stdout.columns || 80));

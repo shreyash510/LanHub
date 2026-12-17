@@ -319,6 +319,27 @@ export async function activate(context: vscode.ExtensionContext) {
   const termHost = new TermHost(chat, dataDir, {
     media: () => media.text,
     stream: () => streaming,
+    pin: async (action) => {
+      if (action === 'set') {
+        const value = await askNewPin('Set PIN', 1, 2);
+        if (!value) return 'cancelled';
+        await lock.setPin(value);
+        mirrorPin(await context.secrets.get(PIN_KEY));
+        return 'PIN set. It will be asked when LAN Chess starts.';
+      }
+      await removePin();
+      return 'PIN removed.';
+    },
+    notify: async (on) => config().update('notifications', on ? 'always' : 'off', vscode.ConfigurationTarget.Global),
+    getFile: async (file, open) => {
+      const dir = path.join(dataDir, 'received');
+      await fs.promises.mkdir(dir, { recursive: true });
+      const safe = file.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+      const target = path.join(dir, `${Date.now()}-${safe}`);
+      await chat.downloadFile(file, target);
+      if (open) await vscode.env.openExternal(vscode.Uri.file(target));
+      return `saved ${target}${open ? ' (opened)' : ''}`;
+    },
     isLocked: () => !unlocked(),
     unlock: async (pin) => {
       const r = await lock.unlock(pin);

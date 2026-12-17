@@ -1865,6 +1865,21 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.changed();
   }
 
+  /** Remove people from a group using the existing group and member-left messages. */
+  removeMembers(gid: string, memberIds: string[]) {
+    const g = this.store.groups[gid];
+    if (!g) return;
+    const remove = new Set(memberIds.filter((id) => id !== this.store.me.id && g.members.some((m) => m.id === id)));
+    if (!remove.size) return;
+    const old = g.members;
+    g.members = old.filter((m) => !remove.has(m.id));
+    g.updated = Date.now();
+    for (const id of remove) this.enqueue(id, { iid: newId(), k: 'left', gid, id, name: this.nameOf(id), at: g.updated });
+    this.addSystem(`g:${gid}`, `You removed ${[...remove].map((id) => this.nameOf(id)).join(', ')}.`);
+    for (const m of g.members) if (m.id !== this.store.me.id) this.enqueue(m.id, { iid: newId(), k: 'group', g });
+    this.changed();
+  }
+
   leaveGroup(gid: string) {
     const g = this.store.groups[gid];
     if (!g) return;

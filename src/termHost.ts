@@ -1,10 +1,12 @@
 import * as fs from 'fs';
+import { execFile } from 'child_process';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import type { MediaText } from './media/core';
 import type { ChatNode } from './node';
+import type { FileRef } from './node';
 import type { UnlockResult } from './pinLock';
 import type { StreamControl } from './stream';
 import { TermCore } from './termCore';
@@ -130,6 +132,9 @@ export interface TermHostHooks {
   media: () => MediaText;
   /** Streaming (sound rooms). */
   stream?: () => StreamControl | undefined;
+  pin?: (action: 'set' | 'off', pin?: string) => Promise<string>;
+  notify?: (on: boolean) => Promise<void>;
+  getFile?: (file: FileRef, open: boolean) => Promise<string>;
   isLocked: () => boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
   /** A vschat window came or went. */
@@ -235,6 +240,9 @@ export class TermHost {
             exit: () => this.bye(client),
             clearFirst: true,
             stream: this.hooks.stream,
+            pin: this.hooks.pin,
+            notify: this.hooks.notify,
+            getFile: this.hooks.getFile,
           });
           if (typeof msg.cols === 'number') client.core.setColumns(msg.cols);
           client.core.begin(this.chat.chats()[0]?.key);
