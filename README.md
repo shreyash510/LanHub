@@ -41,10 +41,13 @@ If VS Code is on your computer, the setup also adds LanHub to VS Code (then use 
   type the number (or a name) and press Enter.
 (pick) C:\work>2
   now in: Alex
-(chat) C:\work>hi Alex
+(Alex) C:\work>hi Alex
 ```
 
-Type **`/help`** to see everything. **`/exit`** closes it.
+- **Lists are numbered: just type the number.** `/game` → `1` starts chess, `/media lofi` → `2` plays song 2.
+- The prompt shows where you are: `(Alex)` a chat, `(media)` music, `(chess)` a game, `(pick)` a list.
+- A dimmed hint on the empty line says what to type next.
+- Type **`/help`** to see everything. **`/exit`** closes it.
 
 ---
 
@@ -65,25 +68,28 @@ Type **`/help`** to see everything. **`/exit`** closes it.
 
 ## Commands (in the cmd window)
 
-Every command starts with **`/`**. Anything else you type is sent as a message.
-Type `/` and the commands show up; **Tab** fills them in.
+Every command starts with **`/`**. Type `/` and the commands show up; **Tab** fills them in.
+In a chat, other text is a message. A mistyped command is **never** sent to anyone.
 
 | Command | What it does |
 |---|---|
-| `/chat` | Pick a chat (list with numbers). `/chat 2` or `/chat alex` goes straight there. |
-| `/reply 3 ok` · `/edit 3 new text` · `/del 3` · `/react 3 👍` | Work with a recent message |
-| `/send <path>` · `/files` · `/get 2` | Send a file, list files, save one |
-| `/group new` · `/group add` · `/group leave` | Make and manage groups |
-| `/youtube lofi` | Search YouTube, then `/play 2` (sound only) |
-| `/pause` · `/resume` · `/stop` · `/next` · `/skip` · `/now` | Control the music |
-| `/media` | Your recent and saved videos |
-| `/stream start lofi` · `/stream` · `/listen 1` · `/leave` | Sound rooms |
-| `/zone` · `/play chess` · `/move e2e4` · `/roll` | Games (tic-tac-toe: `/move 1`–`9`, Ludo: `/roll` then `/move 1`–`4`) |
-| `/share start` · `/watch alex` | Screen sharing |
-| `/name` · `/profile` · `/notify on` · `/pin set` | Your name and settings |
-| `/cls` · `/help` · `/exit` | Clear screen, all commands, close |
+| `/chat` | Your chats, numbered: type the number. (`/chat 2` or `/chat alex` goes straight there.) |
+| `/reply` · `/edit` · `/del` · `/react` | Shows the last messages, numbered: pick one, then type your answer (or pick an emoji). |
+| `/send` · `/files` | Send a file (type or drag its path), or pick a file of this chat to save. |
+| `/group` | New group, add or remove people, leave. |
+| `/media` | **Music.** Your recent and saved songs, numbered. Type a number to play, or words to search YouTube. |
+| `/pause` · `/resume` · `/stop` · `/next` · `/skip` · `/now` · `/save` | Control the music. `/video` shows it, `/sound` hides it, `/forward` `/rewind` jump 10 s. |
+| `/stream` | **Sound rooms**, numbered: pick one to listen, or open your own. `/leave` stops, `/volume 60`. |
+| `/game` | **Games**, numbered: join a colleague's game, or start chess, tic-tac-toe, Ludo or Snake. |
+| `/share` · `/watch` | **Screen sharing**: share yours (pick people by number), or watch someone's. |
+| `/settings` | Your name, PIN (typed twice, hidden), notifications. |
+| `/cls` · `/help` · `/exit` | Clear the screen, what you can type, close. |
 
-**Esc** clears the screen and hides the video (the sound goes on).
+**In a game** the board updates by itself. Chess: type a move like `e2e4`. Tic-tac-toe: `1`–`9`.
+Ludo: `roll`, then the piece number. Snake: the arrow keys. `/chat` goes back to chatting (the game goes on).
+
+**Keys:** ← → Home End to fix typing · ↑ ↓ earlier lines · **Esc** cancels a list, or clears the screen and
+hides the video (the sound goes on) · **Ctrl+C** twice closes.
 
 ---
 

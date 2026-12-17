@@ -244,18 +244,87 @@ test('cmd Zone lists rooms, joins by name, draws a board, and plays tic-tac-toe'
   const host = await makeHost(a.n, a.dir);
   const cli = connect(info(a.dir));
   await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
-  cli.type('/zone\r');
-  await until(() => cli.screen.text.includes('ttt'), 'room list');
-  cli.type('/play ttt @Bhushan\r');
+  // /game shows a numbered list: rooms to join first, then new games. Typing 1 joins.
+  cli.type('/game\r');
+  await until(() => cli.screen.text.includes("Join Bhushan's Tic-tac-toe"), 'room list');
+  assert.match(cli.screen.text, /New Chess game/);
+  assert.match(cli.screen.text, /\(pick\) C:\\work>/);
+  cli.type('1\r');
   await until(() => a.n.zoneState().room?.state === 'playing', 'joined game');
-  cli.type('/zone\r');
-  await until(() => cli.screen.text.includes('choose 1-9'), 'board shown');
+  // The board shows by itself, and the prompt says which game.
+  await until(() => cli.screen.text.includes('your turn: type a free number 1-9'), 'board shown');
   assert.match(cli.screen.text, /┌───┬───┬───┐/);
-  cli.type('/move 5\r');
+  assert.match(cli.screen.text, /\(tic-tac-toe\) C:\\work>/);
+  // In the game, typing a number is a move.
+  cli.type('5\r');
   await until(() => a.n.zoneState().room?.board[4] === 'X', 'move sent');
-  cli.type('/zone\r');
+  cli.type('5\r');
+  await until(() => cli.screen.text.includes('not your turn yet') || cli.screen.text.includes('5 is taken'), 'no second move');
   cli.type('/exit\r');
   await until(() => cli.screen.closed && host.count === 0, 'closed');
+});
+
+test('cmd basics: hints, typos stay private, messages show, numbers pick songs and messages', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bhushan');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  await until(() => b.n.contacts().some((x) => x.name === 'Asha'), 'b knows a');
+  const plays: string[] = [];
+  const music: MediaText = {
+    ...media,
+    search: async () => [
+      { id: 'aaaaaaaaaaa', title: 'Lofi one', channel: 'Ch', length: '3:00', live: false },
+      { id: 'bbbbbbbbbbb', title: 'Lofi two', channel: 'Ch', length: '4:00', live: false },
+    ] as never,
+    play: async (url) => {
+      plays.push(url);
+      return undefined;
+    },
+  };
+  const host = new TermHost(a.n, a.dir, { media: () => music, isLocked: () => false, unlock: async () => ({ ok: true }), changed: () => undefined });
+  await host.start();
+  hosts.push(host);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+  // An empty screen still says what to do.
+  assert.match(cli.screen.text, /\/chat to start/);
+
+  // A message arrives before any chat is picked: it shows, with the chat's name.
+  b.n.sendText(`d:${a.n.me.id}`, 'are you there');
+  await until(() => a.n.messages(`d:${b.n.me.id}`).some((m) => m.text === 'are you there'), 'a got it');
+  host.refresh();
+  await until(() => cli.screen.text.includes('[Bhushan] Bhushan : are you there'), 'shown before picking');
+
+  // A typo is never sent to anyone.
+  cli.type('/chat 1\r');
+  await until(() => cli.screen.text.includes('now in: Bhushan'), 'in chat');
+  assert.match(cli.screen.text, /\(Bhushan\) C:\\work>/, 'the prompt says who you write to');
+  cli.type('/hepl\r');
+  await until(() => cli.screen.text.includes('unknown command /hepl'), 'typo caught');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!b.got.some((m) => m.text.includes('hepl')), 'the typo was not sent');
+
+  // /reply without a number: a numbered list, then the answer.
+  cli.type('/reply\r');
+  await until(() => cli.screen.text.includes('Bhushan: are you there'), 'message list');
+  cli.type('1\r');
+  await until(() => cli.screen.text.includes('(reply) C:\\work>'), 'asks for the answer');
+  cli.type('yes here\r');
+  await until(() => b.got.some((m) => m.text === 'yes here' && !!m.replyTo), 'reply sent');
+
+  // /media: words search, a number plays. Messages meanwhile only show as a count.
+  cli.type('/media lofi\r');
+  await until(() => cli.screen.text.includes(' 2. Lofi two'), 'results');
+  assert.match(cli.screen.text, /\(media\) C:\\work>/);
+  cli.type('2\r');
+  await until(() => plays.includes('https://www.youtube.com/watch?v=bbbbbbbbbbb'), 'number plays');
+  b.n.sendText(`d:${a.n.me.id}`, 'secret while music');
+  await until(() => a.n.messages(`d:${b.n.me.id}`).some((m) => m.text === 'secret while music'), 'a got 2');
+  host.refresh();
+  await until(() => cli.screen.text.includes('1 new message  ·  /chat to read'), 'count only');
+  assert.doesNotMatch(cli.screen.text, /secret while music/);
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed, 'closed');
 });
 
 test('cmd screen sharing commands call the existing share controls', async () => {
@@ -300,10 +369,19 @@ test('/pin set masks entry and sends only the four digit PIN to the lock hook', 
   await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
   cli.type('/pin set\r');
   await until(() => cli.screen.text.includes('PIN: '), 'pin prompt');
+  // Two different PINs: nothing is saved.
+  cli.type('1234\r');
+  await until(() => cli.screen.text.includes('(PIN again)'), 'asks again');
+  cli.type('9999\r');
+  await until(() => cli.screen.text.includes('not the same'), 'mismatch');
+  assert.equal(saved, '');
+  // The same PIN twice: saved.
+  cli.type('/pin set\r');
+  cli.type('1234\r');
   cli.type('1234\r');
   await until(() => saved === '1234' && cli.screen.text.includes('PIN set.'), 'pin saved');
-  assert.match(cli.screen.text, /PIN: \*\*\*\*/);
-  assert.doesNotMatch(cli.screen.text, /PIN: 1234/);
+  assert.match(cli.screen.text, /\(PIN\) C:\\work>\*\*\*\*/);
+  assert.doesNotMatch(cli.screen.text, /1234|9999/, 'the PIN never shows, not even while typing');
   cli.type('/exit\r');
   await until(() => cli.screen.closed && host.count === 0, 'closed');
 });

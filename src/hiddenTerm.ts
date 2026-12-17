@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { MediaText } from './media/core';
 import { ChatNode } from './node';
 import type { StreamControl } from './stream';
-import { TermCore } from './termCore';
+import { TermCore, TermHooks } from './termCore';
 
 /**
  * Hide (default): the chat as a terminal named "cmd". It looks like a Windows
@@ -28,7 +28,9 @@ export class HiddenTerminal {
       toNotes: (key?: string) => void;
       /** Streaming (sound rooms). */
       stream: () => StreamControl | undefined;
-    }
+    },
+    /** PIN, notifications, files and screen sharing: the same as in the lanhub command. */
+    features: Pick<TermHooks, 'pin' | 'notify' | 'notifyOn' | 'getFile' | 'sharing'> = {}
   ) {
     this.core = new TermCore(chat, media, {
       write: (s) => this.out.fire(s),
@@ -36,6 +38,7 @@ export class HiddenTerminal {
       show: (key) => hooks.show(key),
       toNotes: (key) => hooks.toNotes(key),
       stream: hooks.stream,
+      ...features,
     });
   }
 

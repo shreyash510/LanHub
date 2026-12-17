@@ -136,8 +136,10 @@ export interface TermHostHooks {
   stream?: () => StreamControl | undefined;
   pin?: (action: 'set' | 'off', pin?: string) => Promise<string>;
   notify?: (on: boolean) => Promise<void>;
+  notifyOn?: () => boolean;
   getFile?: (file: FileRef, open: boolean) => Promise<string>;
   sharing?: { start(ids: string[]): Promise<void>; stop(): void; allow(): void; watch(name: string): Promise<void>; list(): { id: string; name: string; title: string }[] };
+  update?: () => Promise<string>;
   isLocked: () => boolean;
   unlock: (pin: string) => Promise<UnlockResult>;
   /** A lanhub window came or went. */
@@ -245,8 +247,10 @@ export class TermHost {
             stream: this.hooks.stream,
             pin: this.hooks.pin,
             notify: this.hooks.notify,
+            notifyOn: this.hooks.notifyOn,
             getFile: this.hooks.getFile,
             sharing: this.hooks.sharing,
+            update: this.hooks.update,
           });
           if (typeof msg.cols === 'number') client.core.setColumns(msg.cols);
           client.core.begin(undefined);

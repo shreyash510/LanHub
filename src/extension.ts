@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddresses, MAX_AUTO_IMAGE, MAX_FILE, Msg } from './node';
+import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddresses, MAX_AUTO_IMAGE, MAX_FILE, Msg, FileRef } from './node';
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
@@ -299,6 +299,43 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   });
   context.subscriptions.push({ dispose: () => hidden.close() });
+  // What both cmd screens can do (the Hide terminal and lanhub windows): the same everywhere.
+  const termFeatures = {
+    sharing: {
+      start: (ids: string[]) => sharing.start(ids),
+      stop: () => sharing.stop(),
+      allow: () => sharing.showSender(),
+      watch: async (name: string) => {
+        const q = name.replace(/^@/, '').toLowerCase();
+        const item = sharing.shares().find((s) => s.name.toLowerCase() === q || s.name.toLowerCase().startsWith(q));
+        if (!item) throw new Error(`Nobody called ${name} is sharing a screen with you. /share shows who is.`);
+        await sharing.watch(item.id);
+      },
+      list: () => sharing.shares(),
+    },
+    pin: async (action: 'set' | 'off', pin?: string) => {
+      if (action === 'set') {
+        const value = pin ?? (await askNewPin('Set PIN', 1, 2));
+        if (!value) return 'cancelled';
+        await lock.setPin(value);
+        mirrorPin(await context.secrets.get(PIN_KEY));
+        return 'PIN set. It will be asked when LanHub starts.';
+      }
+      await removePin();
+      return lock.isEnabled() ? 'the PIN was not removed' : 'PIN removed.';
+    },
+    notify: async (on: boolean) => config().update('notifications', on ? 'whenHidden' : 'off', vscode.ConfigurationTarget.Global),
+    notifyOn: () => config().get<string>('notifications', 'whenHidden') !== 'off',
+    getFile: async (file: FileRef, open: boolean) => {
+      const dir = path.join(dataDir, 'received');
+      await fs.promises.mkdir(dir, { recursive: true });
+      const safe = file.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+      const target = path.join(dir, `${Date.now()}-${safe}`);
+      await chat.downloadFile(file, target);
+      if (open) await vscode.env.openExternal(vscode.Uri.file(target));
+      return `saved ${target}${open ? ' (opened)' : ''}`;
+    },
+  };
   // The default Hide: a terminal named "cmd" (chat + YouTube, sound only).
   const hiddenTerm = new HiddenTerminal(chat, () => media.text, {
     name: () => config().get<string>('hide.terminalName', 'cmd').trim() || 'cmd',
@@ -313,45 +350,13 @@ export async function activate(context: vscode.ExtensionContext) {
       if (k) hidden.open(k);
     },
     stream: () => streaming,
-  });
+  }, termFeatures);
   context.subscriptions.push({ dispose: () => hiddenTerm.close() });
   // lanhub: the same cmd screen in any cmd window outside VS Code (it connects here).
   const termHost = new TermHost(chat, dataDir, {
     media: () => media.text,
     stream: () => streaming,
-    sharing: {
-      start: (ids) => sharing.start(ids),
-      stop: () => sharing.stop(),
-      allow: () => sharing.showSender(),
-      watch: async (name) => {
-        const q = name.replace(/^@/, '').toLowerCase();
-        const item = sharing.shares().find((s) => s.name.toLowerCase() === q || s.name.toLowerCase().startsWith(q));
-        if (!item) throw new Error(`No active share from ${name}. /share lists active screens.`);
-        await sharing.watch(item.id);
-      },
-      list: () => sharing.shares(),
-    },
-    pin: async (action, pin) => {
-      if (action === 'set') {
-        const value = pin ?? await askNewPin('Set PIN', 1, 2);
-        if (!value) return 'cancelled';
-        await lock.setPin(value);
-        mirrorPin(await context.secrets.get(PIN_KEY));
-        return 'PIN set. It will be asked when LanHub starts.';
-      }
-      await removePin();
-      return 'PIN removed.';
-    },
-    notify: async (on) => config().update('notifications', on ? 'always' : 'off', vscode.ConfigurationTarget.Global),
-    getFile: async (file, open) => {
-      const dir = path.join(dataDir, 'received');
-      await fs.promises.mkdir(dir, { recursive: true });
-      const safe = file.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
-      const target = path.join(dir, `${Date.now()}-${safe}`);
-      await chat.downloadFile(file, target);
-      if (open) await vscode.env.openExternal(vscode.Uri.file(target));
-      return `saved ${target}${open ? ' (opened)' : ''}`;
-    },
+    ...termFeatures,
     isLocked: () => !unlocked(),
     unlock: async (pin) => {
       const r = await lock.unlock(pin);

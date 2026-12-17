@@ -293,6 +293,7 @@ async function standalone(dataDir: string, port: number) {
       return 'PIN set.';
     },
     notify: async (on) => { await cliState.update('cli.notify', on); },
+    notifyOn: () => cliState.get<boolean>('cli.notify', true),
     getFile: (file, open) => getFile(chat, dataDir, file, open),
     isLocked: () => !lock.isUnlocked(),
     unlock: (pin) => lock.unlock(pin),
@@ -350,6 +351,7 @@ async function standalone(dataDir: string, port: number) {
         return 'PIN set.';
       },
       notify: async (on) => { await cliState.update('cli.notify', on); },
+    notifyOn: () => cliState.get<boolean>('cli.notify', true),
       getFile: (file, open) => getFile(chat, dataDir, file, open),
       update: updateFromColleague,
     });

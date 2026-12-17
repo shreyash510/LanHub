@@ -118,9 +118,9 @@ export function createMediaCore(o: MediaCoreOptions) {
       const now = await card.status();
       if (now?.id) queue.played(`https://www.youtube.com/watch?v=${now.id}`);
     }
-    if (queue.isEmpty) return { error: 'no list yet. Search in the cmd terminal: /youtube <words>' };
+    if (queue.isEmpty) return { error: 'no list yet: /media shows yours, or /media <words> searches' };
     const t = queue.next();
-    if (!t) return { error: 'that was the last one in the list. Type /youtube <words> in the cmd terminal for more' };
+    if (!t) return { error: 'that was the last one in the list. /media <words> finds more' };
     const error = await playUrl(t.url, hidden, t.at);
     return error ? { error } : { title: t.title, at: t.at };
   };
