@@ -43,6 +43,62 @@ function Update-UserPath([bool]$Add) {
   $key.Close()
   Send-EnvironmentChange
 }
+# -- What the person sees: numbered steps and a progress line --
+$script:StepNo = 0
+$Steps = 6
+$Clock = [Diagnostics.Stopwatch]::StartNew()
+function Step([string]$Text) {
+  $script:StepNo++
+  Write-Host ''
+  Write-Host "[$($script:StepNo)/$Steps] $Text" -ForegroundColor Cyan
+}
+function Ok([string]$Text = 'done') { Write-Host "    $Text" -ForegroundColor Green }
+function Note([string]$Text) { Write-Host "    $Text" }
+function Show-Bar([double]$Done, [double]$Total, [string]$Extra = '') {
+  $pct = if ($Total -gt 0) { [Math]::Min(100, [int](100 * $Done / $Total)) } else { 0 }
+  $fill = [int][Math]::Floor($pct / 5)
+  $bar = ('#' * $fill) + ('-' * (20 - $fill))
+  Write-Host ("`r    [{0}] {1,3}%  {2}      " -f $bar, $pct, $Extra) -NoNewline
+}
+function MB([double]$Bytes) { '{0:N1} MB' -f ($Bytes / 1MB) }
+
+# Download with a progress line (Invoke-WebRequest's own progress bar makes big downloads very slow in
+# Windows PowerShell 5.1). Writes to a .download file first, so a broken download is never used.
+function Get-File([string]$Url, [string]$Out, [switch]$Quiet) {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $req = [Net.HttpWebRequest]::Create($Url)
+  $req.Timeout = 30000
+  $req.ReadWriteTimeout = 60000
+  $req.UserAgent = 'LanChess-Setup'
+  $res = $req.GetResponse()
+  $total = $res.ContentLength
+  $in = $res.GetResponseStream()
+  $tmp = "$Out.download"
+  $fs = [IO.File]::Create($tmp)
+  try {
+    $buf = New-Object byte[] 262144
+    $done = 0
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $shown = -1000
+    while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+      $fs.Write($buf, 0, $n)
+      $done += $n
+      if (-not $Quiet -and $sw.ElapsedMilliseconds - $shown -ge 250) {
+        $shown = $sw.ElapsedMilliseconds
+        $speed = if ($sw.Elapsed.TotalSeconds -gt 0) { $done / $sw.Elapsed.TotalSeconds } else { 0 }
+        $left = if ($speed -gt 0 -and $total -gt 0) { [int](($total - $done) / $speed) } else { 0 }
+        Show-Bar $done $total ("{0} of {1}  {2}/s  about {3} s left" -f (MB $done), (MB $total), (MB $speed), $left)
+      }
+    }
+    if (-not $Quiet) { Show-Bar $done $total ("{0} in {1} s" -f (MB $done), [int]$sw.Elapsed.TotalSeconds); Write-Host '' }
+  } finally {
+    $fs.Close()
+    $in.Close()
+    $res.Close()
+  }
+  Move-Item -LiteralPath $tmp -Destination $Out -Force
+}
+
 # Unzip with .NET (Expand-Archive in Windows PowerShell 5.1 is slow and breaks on big zips like Electron's,
 # e.g. when antivirus holds a file). Unzips into a new folder first, so a broken try leaves nothing half done.
 function Expand-Zip([string]$Zip, [string]$Dest) {
@@ -51,7 +107,27 @@ function Expand-Zip([string]$Zip, [string]$Dest) {
   for ($try = 1; $try -le 3; $try++) {
     $tmp = "$Dest.part-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
     try {
-      [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $tmp)
+      # File by file, with a progress line.
+      $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+      try {
+        $entries = @($archive.Entries | Where-Object { $_.Name })
+        $total = ($entries | Measure-Object -Property Length -Sum).Sum
+        $done = 0
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $shown = -1000
+        foreach ($e in $entries) {
+          $target = Join-Path $tmp ($e.FullName -replace '/', '\')
+          New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+          [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $target, $true)
+          $done += $e.Length
+          if ($sw.ElapsedMilliseconds - $shown -ge 200) {
+            $shown = $sw.ElapsedMilliseconds
+            Show-Bar $done $total ("{0} of {1} files" -f ([array]::IndexOf($entries, $e) + 1), $entries.Count)
+          }
+        }
+        Show-Bar $total $total ("{0} files" -f $entries.Count)
+        Write-Host ''
+      } finally { $archive.Dispose() }
       if (-not (Test-Path -LiteralPath $Dest)) {
         Move-Item -LiteralPath $tmp -Destination $Dest
         return
@@ -76,6 +152,10 @@ function Expand-Zip([string]$Zip, [string]$Dest) {
     } catch {
       $last = $_.Exception.Message
       Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+      if ($try -lt 3) {
+        Write-Host ''
+        Note "could not unpack ($last). Trying again..."
+      }
       Start-Sleep -Seconds (2 * $try)
     }
   }
@@ -111,48 +191,67 @@ if ($Uninstall) {
   exit 0
 }
 
+try {
+Write-Host ''
+Write-Host "LAN Chess setup $Version" -ForegroundColor White
+Write-Host "  app:   $VersionDir"
+Write-Host "  chats: $DataDir"
+if ($Code) { Write-Host "  VS Code found: the extension is installed too" }
+
+Step 'Checking the setup file'
 try { Unblock-File -LiteralPath $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue } catch { }
 $bytes = [Convert]::FromBase64String($Payload)
 $sha = [Security.Cryptography.SHA256]::Create()
 $actualHash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
-if ($actualHash -ne $ExpectedHash) { throw 'The setup file failed its SHA-256 check.' }
-New-Item -ItemType Directory -Force -Path $VersionDir | Out-Null
+if ($actualHash -ne $ExpectedHash) { throw 'The setup file failed its SHA-256 check (damaged copy?). Get the file again.' }
+Ok "the file is complete ($(MB $bytes.Length))"
+
+Step "Unpacking LAN Chess $Version"
+New-Item -ItemType Directory -Force -Path $InstallRoot | Out-Null
 $payloadZip = Join-Path $env:TEMP ('lanchess-' + [Guid]::NewGuid().ToString('N') + '.zip')
 [IO.File]::WriteAllBytes($payloadZip, $bytes)
-Write-Progress -Activity 'Installing LAN Chess' -Status 'Unpacking application' -PercentComplete 15
 Expand-Zip $payloadZip $VersionDir
 Remove-Item -LiteralPath $payloadZip -Force
+Ok
 
 # Complete only with the locales too (a broken unzip can leave electron.exe without them).
-if (-not ((Test-Path (Join-Path $ElectronDir 'electron.exe')) -and (Test-Path (Join-Path $ElectronDir 'locales\en-US.pak')))) {
+$electronReady = (Test-Path (Join-Path $ElectronDir 'electron.exe')) -and (Test-Path (Join-Path $ElectronDir 'locales\en-US.pak'))
+if ($electronReady) {
+  Step 'Electron (the player and windows)'
+  Ok 'already here, no download needed'
+  Step 'Unpacking Electron'
+  Ok 'already unpacked'
+} else {
+  Step "Downloading Electron $ElectronVersion (the player and windows, about 160 MB, one time)"
   $arch = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'ia32' }
   $asset = "electron-v$ElectronVersion-win32-$arch.zip"
   $base = "https://github.com/electron/electron/releases/download/v$ElectronVersion"
   $cache = Join-Path $DataDir "electron\downloads\$asset"
   New-Item -ItemType Directory -Force -Path (Split-Path $cache) | Out-Null
-  if (-not (Test-Path $cache)) {
-    Write-Progress -Activity 'Installing LAN Chess' -Status 'Downloading Electron checksums' -PercentComplete 30
-    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing -TimeoutSec 300
-    $line = Get-Content ($cache + '.sums') | Where-Object { $_ -match ('^[a-f0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
-    if (-not $line) { throw 'Electron checksum was not published for this build.' }
-    $expectedElectron = ($line -split '\s+')[0]
-    Write-Progress -Activity 'Installing LAN Chess' -Status 'Downloading Electron' -PercentComplete 50
-    Invoke-WebRequest -Uri "$base/$asset" -OutFile $cache -UseBasicParsing -TimeoutSec 300
+  Get-File "$base/SHASUMS256.txt" ($cache + '.sums') -Quiet
+  $line = Get-Content ($cache + '.sums') | Where-Object { $_ -match ('^[a-f0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
+  if (-not $line) { throw 'Electron checksum was not published for this build.' }
+  $expectedElectron = ($line -split '\s+')[0]
+  $haveGood = (Test-Path $cache) -and ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -eq $expectedElectron)
+  if ($haveGood) {
+    Ok 'already downloaded before'
   } else {
-    Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -OutFile ($cache + '.sums') -UseBasicParsing -TimeoutSec 300
-    $line = Get-Content ($cache + '.sums') | Where-Object { $_ -match ('^[a-f0-9]{64}\s+\*?' + [regex]::Escape($asset) + '$') } | Select-Object -First 1
-    if (-not $line) { throw 'Electron checksum was not published for this build.' }
-    $expectedElectron = ($line -split '\s+')[0]
+    Get-File "$base/$asset" $cache
+    Note 'checking the download...'
+    if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedElectron) { Remove-Item $cache -Force; throw 'Electron download failed its SHA-256 check. Run the setup again.' }
+    Ok 'downloaded and checked'
   }
-  if ((Get-FileHash -LiteralPath $cache -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedElectron) { Remove-Item $cache -Force; throw 'Electron download failed its SHA-256 check.' }
-  Write-Progress -Activity 'Installing LAN Chess' -Status 'Unpacking Electron' -PercentComplete 80
-  # A broken earlier try may have left half a folder (without electron.exe): it is replaced.
+  Step 'Unpacking Electron'
+  # A broken earlier try may have left half a folder: missing files are filled in.
   Expand-Zip $cache $ElectronDir
+  Ok
 }
 
+Step 'Adding the vschat command'
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 Write-Commands
 Update-UserPath $true
+Note "vschat and lanchess in $BinDir (added to your PATH)"
 $shortcutDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 New-Item -ItemType Directory -Force -Path $shortcutDir | Out-Null
 $shell = New-Object -ComObject WScript.Shell
@@ -160,6 +259,8 @@ $shortcut = $shell.CreateShortcut((Join-Path $shortcutDir 'LAN Chess (cmd).lnk')
 $shortcut.TargetPath = Join-Path $BinDir 'vschat.cmd'
 $shortcut.WorkingDirectory = $env:USERPROFILE
 $shortcut.Save()
+Note 'Start menu: LAN Chess (cmd)'
+$firewallNote = $null
 try {
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -167,28 +268,45 @@ try {
     # TCP 47800: chatting. UDP 47801: finding people on the network.
     New-NetFirewallRule -DisplayName 'LAN Chess (chat, TCP 47800)' -Direction Inbound -Protocol TCP -LocalPort 47800 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
     New-NetFirewallRule -DisplayName 'LAN Chess (find people, UDP 47801)' -Direction Inbound -Protocol UDP -LocalPort 47801 -Profile Private -Action Allow -ErrorAction SilentlyContinue | Out-Null
-  } else { Write-Host 'The first time you type vschat, Windows may ask about the firewall: allow Private networks, or others cannot find you.' }
-} catch { Write-Host 'Windows Firewall could not be configured. Allow LAN Chess on Private networks to chat.' }
-Write-Progress -Activity 'Installing LAN Chess' -Completed
+    Note 'firewall: allowed on Private networks'
+  } else { $firewallNote = 'The first time you type vschat, Windows may ask about the firewall: allow Private networks, or others cannot find you.' }
+} catch { $firewallNote = 'Windows Firewall could not be configured. Allow LAN Chess on Private networks to chat.' }
+Ok
 
 # VS Code: install the same LAN Chess as an extension (chat panel, Zone, Media, sharing).
+Step 'VS Code extension'
 $vsix = Join-Path $VersionDir 'extension.vsix'
+$reload = $false
 if ($Code -and (Test-Path -LiteralPath $vsix)) {
-  Write-Host 'Installing the LAN Chess extension in VS Code...'
+  Note 'installing LAN Chess in VS Code (10-20 seconds)...'
   # VS Code prints warnings on stderr; in Windows PowerShell 5.1 that must not stop the setup.
   $ErrorActionPreference = 'Continue'
   $out = & $Code --install-extension $vsix --force 2>&1
   $ok = $LASTEXITCODE -eq 0
   $ErrorActionPreference = 'Stop'
   if ($ok) {
-    Write-Host 'LAN Chess is installed in VS Code. If VS Code is open: Ctrl+Shift+P > Reload Window.'
+    Ok 'installed in VS Code'
+    $reload = $true
   } else {
-    Write-Host "Could not install the VS Code extension ($($out | Select-Object -Last 1)). vschat works anyway."
-    Write-Host "To try by hand: code --install-extension `"$vsix`" --force"
+    Note "could not install it ($($out | Select-Object -Last 1)). vschat works anyway."
+    Note "to try by hand: code --install-extension `"$vsix`" --force"
   }
 } elseif ($NoVSCode) {
-  Write-Host 'VS Code extension skipped (-NoVSCode).'
+  Note 'skipped (-NoVSCode)'
 } else {
-  Write-Host 'VS Code was not found, so only vschat was installed. Run this setup again after installing VS Code to add the extension.'
+  Note 'VS Code was not found: only vschat was installed. Run this setup again after installing VS Code to add it.'
 }
-Write-Host 'Open a new cmd window and type vschat'
+
+Write-Host ''
+Write-Host "LAN Chess $Version is installed (took $([int]$Clock.Elapsed.TotalSeconds) s)." -ForegroundColor Green
+Write-Host 'Next:'
+if ($reload) { Write-Host '  - If VS Code is open: Ctrl+Shift+P > Reload Window' }
+Write-Host '  - Open a NEW cmd window and type: vschat'
+if ($firewallNote) { Write-Host "  - $firewallNote" }
+} catch {
+  Write-Host ''
+  Write-Host ''
+  Write-Host "Setup stopped: $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host 'Nothing is broken. Fix the problem above (or check the internet), then run the same setup again.'
+  exit 1
+}
