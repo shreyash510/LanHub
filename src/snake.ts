@@ -84,7 +84,7 @@ export function snakeTurn(s: Snake, d: Dir) {
 }
 
 /** The next cell in this direction. No walls: off one side, back on the other. */
-function ahead(c: number, d: Dir): number {
+export function ahead(c: number, d: Dir): number {
   const x = c % SNAKE_W;
   const y = Math.floor(c / SNAKE_W);
   const nx = d === 'l' ? x - 1 : d === 'r' ? x + 1 : x;

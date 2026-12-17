@@ -3,6 +3,7 @@ import { Color, End, findEnd, inCheck, legalMoves, Move, moveText, other, play, 
 import { DONE, LUDO_NAMES, ludoMove, movable, nextSeat, YARD } from './ludo';
 import { Dir, isDir, SNAKE_H, SNAKE_W, SnakeBoard, snakesAlive, snakeStart, snakeStep, snakeTurn } from './snake';
 import { TTT_EMPTY, tttFree, tttFull, tttPlay, tttSquareName, tttTurn, tttWinner } from './ttt';
+import { BOT_PREFIX, chessBotMove, isBot, ludoBotPiece, snakeBotDir, tttBotMove } from './bot';
 
 /**
  * The Zone: a room where two people play and others can watch.
@@ -115,7 +116,9 @@ export type ZoneAction =
   /** Offer a draw, or say yes to the other player's offer. */
   | { a: 'draw' }
   | { a: 'nodraw' }
-  | { a: 'again' };
+  | { a: 'again' }
+  /** Nobody to play with: the bot takes a free seat (all free seats with `fill`). */
+  | { a: 'bot'; fill?: boolean };
 
 /** One line in the list of rooms. Everyone on the network sees these. */
 export interface RoomInfo {
@@ -254,15 +257,102 @@ export class Zone {
   /** With `saved`, the room comes back; the others are "offline" until they reconnect. */
   constructor(private readonly owner: string, saved?: Room) {
     this.room = saved;
-    for (const p of this.people()) p.offAt = p.id === owner ? undefined : Date.now();
+    for (const p of this.people()) p.offAt = p.id === owner || isBot(p.id) ? undefined : Date.now();
   }
 
   save(): Room | undefined {
     return this.room;
   }
 
+  /** The people in the room (bots are not on the network, so they are left out). */
   members(): string[] {
-    return this.people().map((p) => p.id);
+    return this.people().map((p) => p.id).filter((id) => !isBot(id));
+  }
+
+  // ───────────────────────────── The bot ─────────────────────────────
+
+  /** A bot takes a free seat (or all free seats with `fill`). Only before a game starts. */
+  private addBot(room: Room, fill = false) {
+    const bots = this.people().filter((p) => isBot(p.id)).length;
+    const bot = (n: number): Person => ({ id: `${BOT_PREFIX}${randomBytes(4).toString('hex')}`, name: n ? `Bot ${n + 1}` : 'Bot' });
+    if (room.lu || room.sn) {
+      if (room.state === 'playing') return;
+      const seats = room.lu ? room.lu.seats : room.sn!.seats;
+      const allowed = room.lu ? ludoAllowed(room.lu) : room.sn!.allowed;
+      let n = bots;
+      for (const i of allowed) {
+        // (Adding a bot can fill the room and start the game.)
+        if (seats[i] || (room.state as RoomStage) === 'playing') continue;
+        const p = bot(n++);
+        if (room.lu) this.ludoEnter(room, room.lu, p);
+        else this.snakeEnter(room, room.sn!, p);
+        if (!fill) break;
+      }
+      return;
+    }
+    if (room.w && room.b) return;
+    this.enter(room, bot(bots));
+  }
+
+  /**
+   * The bot's turn, if it is one: one step at a time (a move, a roll), so people can follow it. Also says yes
+   * to "again" when a person asked. The room owner's computer calls this every second. True if anything changed.
+   */
+  botTick(rand: () => number = Math.random): boolean {
+    const room = this.room;
+    if (!room) return false;
+    if (room.state === 'over') return this.botAgain(room);
+    if (room.state !== 'playing') return false;
+    if (room.lu) {
+      const lu = room.lu;
+      const seat = lu.turn;
+      if (!isBot(lu.seats[seat]?.id)) return false;
+      if (lu.dice === 0) this.ludoRoll(room, lu, seat);
+      else this.ludoMovePiece(room, lu, seat, ludoBotPiece(lu.pieces, seat, lu.dice, movable(lu.pieces[seat], lu.dice)));
+      return true;
+    }
+    if (room.sn) return false; // Snake bots steer in snakeTick
+    if (room.game === 'ttt') {
+      const board = room.ttt ?? TTT_EMPTY;
+      const mark = tttTurn(board);
+      const color: Color = mark === 'X' ? 'w' : 'b';
+      if (!isBot(room[color]?.id)) return false;
+      const sq = tttBotMove(board, mark, rand);
+      if (sq === undefined) return false;
+      this.tttMove(room, color, { a: 'move', from: sq, to: sq, n: room.moves.length });
+      return true;
+    }
+    const color = room.pos.turn;
+    if (!isBot(room[color]?.id)) return false;
+    const m = chessBotMove(room.pos, rand);
+    if (!m) return false;
+    this.move(room, color, { a: 'move', from: m.from, to: m.to, promo: m.promo, n: room.moves.length });
+    return true;
+  }
+
+  /** After a game: when a person asked for another one, the bots say yes too. */
+  private botAgain(room: Room): boolean {
+    if (room.lu || room.sn) {
+      const st = room.lu ?? room.sn!;
+      const seats = st.seats;
+      const asked = st.again.some((i) => !isBot(seats[i]?.id));
+      const missing = seats.map((p, i) => (p && isBot(p.id) && !st.again.includes(i) ? i : -1)).filter((i) => i >= 0);
+      if (!asked || !missing.length) return false;
+      st.again.push(...missing);
+      if (seats.every((x, i) => !x || st.again.includes(i))) {
+        if (room.lu) this.ludoStart(room, room.lu);
+        else this.snakeStartGame(room, room.sn!);
+      }
+      return true;
+    }
+    const bot: Color | undefined = isBot(room.w?.id) ? 'w' : isBot(room.b?.id) ? 'b' : undefined;
+    if (!bot || !room.w || !room.b || room.again.includes(bot) || !room.again.length) return false;
+    room.again.push(bot);
+    if (room.again.length === 2) {
+      [room.w, room.b] = [room.b, room.w];
+      this.start(room);
+    }
+    return true;
   }
 
   create(name: string, side: unknown, game: unknown = 'chess', players: unknown = 4) {
@@ -337,6 +427,7 @@ export class Zone {
     }
     if (!this.person(id)) return;
     if (action.a === 'leave') return this.remove(room, id, 'left');
+    if (action.a === 'bot') return this.addBot(room, !!action.fill);
     if (action.a === 'say') {
       const text = typeof action.text === 'string' ? action.text.trim().slice(0, MAX_ROOM_TEXT) : '';
       if (text) this.addLine(room, text, { id, name });
@@ -563,6 +654,13 @@ export class Zone {
     const sn = room?.sn;
     if (!room || !sn || room.state !== 'playing' || !sn.board) return false;
     if (now < (sn.startAt ?? 0)) return false;
+    // Bot snakes choose their way before everyone moves.
+    sn.seats.forEach((p, i) => {
+      const s = sn.board!.snakes[i];
+      if (!p || !isBot(p.id) || !s?.alive) return;
+      const d = snakeBotDir(sn.board!, i);
+      s.next = d && d !== s.dir ? [d] : [];
+    });
     const { crashed } = snakeStep(sn.board, this.snakeRand);
     for (const i of crashed) this.addLine(room, `${sn.seats[i]?.name ?? LUDO_NAMES[i]} crashed.`);
     if (this.snakeCheckEnd(room, sn)) return 'ended';

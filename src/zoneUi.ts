@@ -165,6 +165,7 @@ export const ZONE_HTML = /* html */ `
           <option value="2">2 players</option><option value="3">3 players</option><option value="4" selected>4 players</option>
         </select>
         <button id="zCreate" class="secondary main">Create room</button>
+        <button id="zBot" class="secondary" title="Nobody to play with? The bot plays the other side (Ludo, Snake: as many bots as players chosen)">🤖 Play the bot</button>
       </div>
       <div class="sect" id="zRoomsTitle">Rooms</div>
       <div id="zRows"></div>
@@ -456,6 +457,7 @@ export const ZONE_JS = String.raw`
       add(label, () => zAct({ a: 'again' }), true, ready);
     }
     if (!me && (!r.w || !r.b)) add('Take the free place', () => zAct({ a: 'join', id: r.id }), true);
+    if (me && r.state === 'waiting') add('🤖 Play the bot now', () => zAct({ a: 'bot' }), true);
 
     }
     // Room chat
@@ -616,6 +618,7 @@ export const ZONE_JS = String.raw`
       add(ready ? 'Waiting for the others…' : 'Play again', () => zAct({ a: 'again' }), true, ready || players < 2);
     }
     if (mine < 0 && r.state !== 'playing' && players < S.size) add('Take a free place', () => zAct({ a: 'join', id: r.id }), true);
+    if (mine >= 0 && r.state === 'waiting') add('🤖 Bots take the free places', () => zAct({ a: 'bot', fill: true }), true);
   }
 
   // ── Ludo ──
@@ -761,6 +764,7 @@ export const ZONE_JS = String.raw`
       add(ready ? 'Waiting for the others…' : 'Play again', () => zAct({ a: 'again' }), true, ready || players < 2);
     }
     if (mine < 0 && r.state !== 'playing' && players < L.size) add('Take a free place', () => zAct({ a: 'join', id: r.id }), true);
+    if (mine >= 0 && r.state === 'waiting') add('🤖 Bots take the free places', () => zAct({ a: 'bot', fill: true }), true);
   }
 
   function zSeat(box, r, c) {
@@ -855,6 +859,8 @@ export const ZONE_JS = String.raw`
   $('zText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); zSend(); } });
   $('zCreate').onclick = () => { zShowRoom = true; zAct({ a: 'create', side: $('zSide').value, game: $('zGame').value,
     players: $('zGame').value === 'ludo' || $('zGame').value === 'snake' ? Number($('zPlayers').value) : undefined }); };
+  // A room of my own where the bot (or bots) take the other seats at once.
+  $('zBot').onclick = () => { $('zCreate').onclick(); zAct({ a: 'bot', fill: true }); };
   $('zGame').onchange = () => { zGameFilter = $('zGame').value; zSides(); renderZone(); };
   $('zoneBtn').onclick = () => { zShowRoom = false; vscode.postMessage({ type: 'zone', open: true }); };
   $('zBack').onclick = () => {

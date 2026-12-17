@@ -106,6 +106,7 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/volume', '[0-100]', 'how loud a sound room plays', 'rooms'],
   ['/game', '[number]', 'games: chess, tic-tac-toe, Ludo, Snake', 'games'],
   ['/rooms', '[number]', 'all game rooms on the network: join or watch one', 'games'],
+  ['/bot', '[game]', 'nobody to play with? play against the bot', 'games'],
   ['/leave', '', 'leave the game room (outside a game: stop listening)', 'games'],
   ['/share', '', 'share your screen, or see who shares', 'share'],
   ['/watch', '[number|name]', 'watch a shared screen', 'share'],
@@ -781,6 +782,9 @@ export class TermCore {
       }
       case 'rooms':
         return this.roomsCommand(arg);
+      case 'bot':
+      case 'bots':
+        return this.botCommand(arg);
       case 'leave':
         // In a game (or with a game open), /leave leaves the game room; otherwise it stops sound-room listening.
         if (this.mode === 'game' || (this.chat.zoneState().room && !this.hooks.stream?.()?.state().listen)) return this.gameCommand('leave');
@@ -1168,7 +1172,10 @@ export class TermCore {
         label: `Join ${clean(this.chat.nameOf(r.owner))}'s ${GAME_NAME[r.game]} (${r.players.length ? r.players.map(clean).join(', ') : 'waiting'})`,
         run: () => this.joinRoom(r.id),
       })),
-      ...(['chess', 'ttt', 'ludo', 'snake'] as GameId[]).map((g) => ({ label: `New ${GAME_NAME[g]} game`, run: () => this.newGame(g) })),
+      ...(['chess', 'ttt', 'ludo', 'snake'] as GameId[]).flatMap((g) => [
+        { label: `New ${GAME_NAME[g]} game`, run: () => this.newGame(g) },
+        { label: `Play ${GAME_NAME[g]} with the bot`, run: () => this.newGame(g, true) },
+      ]),
     ];
     if (/^\d+$/.test(arg)) {
       const item = items[Number(arg) - 1];
@@ -1181,21 +1188,42 @@ export class TermCore {
     );
   }
 
-  private newGame(game: GameId) {
-    const start = (players: number) => {
+  /** A new game room. withBot: nobody else needed: the bot (or bots) take the other seats right away. */
+  private newGame(game: GameId, withBot = false) {
+    const start = async (players: number) => {
       this.chat.createRoom('random', game, players);
       const note = this.chat.zoneState().note;
       if (note && !this.chat.zoneState().room) return this.print([`  ${clean(note)}`]);
-      this.print([`  new ${GAME_NAME[game]} game: colleagues see it in /game and can join.`]);
+      if (withBot) {
+        await this.chat.zoneAct({ a: 'bot', fill: true });
+        this.print([`  ${GAME_NAME[game]} against the bot${players > 2 ? 's' : ''}: have fun!`]);
+      } else this.print([`  new ${GAME_NAME[game]} game: colleagues see it in /game and can join.  ·  /bot plays the bot instead`]);
       this.openBoard();
     };
     if (game === 'ludo' || game === 'snake') {
-      return this.showMenu([`  ${GAME_NAME[game]}: how many players?`], {
-        items: [2, 3, 4].map((n) => ({ label: `${n} players`, run: () => start(n) })),
+      return this.showMenu([withBot ? `  ${GAME_NAME[game]}: how many bots?` : `  ${GAME_NAME[game]}: how many players?`], {
+        items: [2, 3, 4].map((n) => ({ label: withBot ? `${n - 1} bot${n > 2 ? 's' : ''}` : `${n} players`, run: () => start(n) })),
         placeholder: 'type a number',
       });
     }
-    start(2);
+    void start(2);
+  }
+
+  /** /bot: nobody is coming: the bot takes the free seats of the room I am waiting in (or starts a game with it). */
+  private async botCommand(arg: string) {
+    const room = this.chat.zoneState().room;
+    if (!room) {
+      const game = (arg.toLowerCase() === 'tic-tac-toe' ? 'ttt' : arg.toLowerCase()) as GameId;
+      if (['chess', 'ttt', 'ludo', 'snake'].includes(game)) return this.newGame(game, true);
+      const games = ['chess', 'ttt', 'ludo', 'snake'] as GameId[];
+      return this.showMenu(['  play which game against the bot?'], {
+        items: games.map((g) => ({ label: GAME_NAME[g], run: () => this.newGame(g, true) })),
+        placeholder: 'type a number',
+      });
+    }
+    if (room.state !== 'waiting') return this.print(['  the game has started already: the bot can only join before it starts']);
+    await this.chat.zoneAct({ a: 'bot', fill: true });
+    this.openBoard();
   }
 
   private async joinRoom(id: string) {
@@ -1384,7 +1412,7 @@ export class TermCore {
     const room = this.chat.zoneState().room;
     if (!room) return '/game';
     if (room.result || room.state === 'over') return 'type again for a new game  ·  /leave  ·  /rooms';
-    if (room.state === 'waiting') return 'waiting for players  ·  /rooms  ·  /leave  ·  /chat';
+    if (room.state === 'waiting') return 'waiting for players  ·  /bot plays the bot now  ·  /leave';
     if (room.game === 'snake') return 'arrow keys steer  ·  /chat to chat';
     if (!this.myTurn(room)) return 'wait for your turn  ·  /chat to chat meanwhile';
     if (room.game === 'chess') return 'your move, like e2e4  ·  resign  ·  draw';

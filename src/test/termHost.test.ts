@@ -276,6 +276,36 @@ test('cmd Zone lists rooms, joins by name, draws a board, and plays tic-tac-toe'
   await until(() => cli.screen.closed && host.count === 0, 'closed');
 });
 
+test('cmd: play against the bot when nobody else is there', async () => {
+  timing.botMoveMs = 50;
+  const a = await makeNode('Asha');
+  const host = await makeHost(a.n, a.dir);
+  const cli = connect(info(a.dir));
+  await until(() => cli.screen.text.includes('(chat) C:\\work>'), 'prompt');
+  cli.type('/game\r');
+  await until(() => cli.screen.text.includes('Play Chess with the bot'), 'bot in the game list');
+  cli.type('\r');
+  cli.type('/bot ttt\r');
+  await until(() => a.n.zoneState().room?.state === 'playing', 'game with the bot started');
+  const room = () => a.n.zoneState().room!;
+  const botMark = room().w?.name === 'Bot' ? 'X' : 'O';
+  await until(() => /Tic-tac-toe · X: .*O: /.test(cli.screen.text), 'board shown');
+  assert.match(cli.screen.text, /Bot/);
+  // When it is my turn, I play; the bot answers by itself.
+  for (let i = 0; i < 5 && room().state === 'playing'; i++) {
+    const free = [...room().board].findIndex((c) => c === '.');
+    if (room()[room().turn]?.name !== 'Bot') cli.type(`${free + 1}\r`);
+    await until(() => room().board.includes(botMark) || room().state !== 'playing', 'the bot moved');
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  assert.ok(room().board.includes(botMark), 'the bot put its mark');
+  cli.type('/leave\r');
+  await until(() => !a.n.zoneState().room, 'left');
+  cli.type('/exit\r');
+  await until(() => cli.screen.closed && host.count === 0, 'closed');
+  timing.botMoveMs = 700;
+});
+
 test('cmd basics: hints, typos stay private, messages show, numbers pick songs and messages', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bhushan');

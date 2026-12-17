@@ -54,6 +54,8 @@ export const timing = {
   connectTimeoutMs: 6_000,
   /** Someone who lost the connection keeps their place in a room this long. */
   roomAwayMs: 5 * 60_000,
+  /** The bot thinks this long before each step (a move, a roll). */
+  botMoveMs: 700,
 };
 
 // ───────────────────────────── Types ─────────────────────────────
@@ -548,6 +550,8 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         for (const c of Object.values(this.store.chats)) for (const m of c.msgs) if (m.file) this.wantImage(m.file);
         this.timers.push(setInterval(() => this.tick(), timing.retryEveryMs));
         this.timers.push(setInterval(() => { if (this.zone.ludoTimeouts()) this.zoneChanged(); }, 1000));
+        // The bot (in my room): its turn, if nothing else made it move already.
+        this.timers.push(setInterval(() => { if (this.zone.botTick()) this.zoneChanged(); }, 1000));
         // Snake: the room owner's computer moves everyone a few times a second.
         this.timers.push(setInterval(() => this.snakeLoop(), this.zone.snakeTickMs));
         this.tick();
@@ -564,6 +568,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.saveNow();
     this.running = false;
     for (const t of this.timers) clearInterval(t);
+    clearTimeout(this.botTimer);
     this.timers = [];
     for (const c of this.allConns) c.socket.destroy();
     this.allConns.clear();
@@ -1844,6 +1849,17 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.lastRoomInfo = JSON.stringify(info);
     for (const conn of this.conns.values()) write(conn.socket, { t: 'zroom', room: info });
     this.changed();
+    this.botSoon();
+  }
+
+  private botTimer?: NodeJS.Timeout;
+  /** After a change in my room: the bot takes its turn a moment later (so people can follow it). */
+  private botSoon() {
+    clearTimeout(this.botTimer);
+    if (!this.running || !this.zone.info()) return;
+    this.botTimer = setTimeout(() => {
+      if (this.running && this.zone.botTick()) this.zoneChanged();
+    }, timing.botMoveMs);
   }
 
   /** Connected to someone: tell them about my room. */

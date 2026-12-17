@@ -57,7 +57,7 @@ If VS Code is on your computer, the setup also adds LanHub to VS Code (then use 
 |---|---|
 | 💬 **Chat** | One-to-one and groups. Ticks (sent, delivered, seen), reply, edit, delete, reactions. Messages to someone offline are delivered when they come back. |
 | 📎 **Files** | Send files and images (paste with Ctrl+V). |
-| 🎮 **Zone** | Games with colleagues: chess, tic-tac-toe, Ludo and Snake. Make a room, others join or watch. |
+| 🎮 **Zone** | Games with colleagues: chess, tic-tac-toe, Ludo and Snake. Make a room, others join or watch. **Nobody around? Play the bot** 🤖. |
 | 🎵 **Media** | YouTube in a small floating window, or **sound only** from the cmd window. Recent and saved videos. |
 | 🎧 **Streaming** | Open a sound room: everyone on the network can listen to what your computer plays. |
 | 🖥 **Sharing** | Show your screen to the people you pick, **with your computer's sound** (they can mute it with 🔊). They can ask for control; you allow or say no. |
@@ -81,6 +81,7 @@ In a chat, other text is a message. A mistyped command is **never** sent to anyo
 | `/pause` · `/resume` · `/stop` · `/next` · `/skip` · `/now` · `/save` | Control the music. `/video` shows it, `/sound` hides it, `/forward` `/rewind` jump 10 s. |
 | `/stream` | **Sound rooms**, numbered: pick one to listen, or open your own. `/leave` stops, `/volume 60`. |
 | `/game` | **Games**, numbered: join a colleague's game, or start chess, tic-tac-toe, Ludo or Snake. |
+| `/bot` | **Nobody to play with?** Play against the bot: `/bot` picks a game, or in a waiting room the bot takes the free seats. |
 | `/rooms` · `/leave` | All game rooms on the network, numbered (join, watch, or open yours) · leave the game room you are in. |
 | `/share` · `/watch` | **Screen sharing**: share yours (pick people by number), or watch someone's. |
 | `/settings` | Your name, PIN (typed twice, hidden), notifications. |
