@@ -19,13 +19,15 @@
   #tools button.on { background: #c42b1c; }
   #note { font-size: 11px; background: rgba(0,0,0,.6); padding: 3px 8px; border-radius: 10px; }
   #note:empty { display: none; }
+  .hidden { display: none; }
 </style>
 </head>
 <body>
-  <video id="v" autoplay playsinline muted></video>
+  <video id="v" autoplay playsinline></video>
   <div id="msg">Connecting…</div>
   <div id="tools">
     <span id="note"></span>
+    <button id="snd" class="hidden" title="Sound is on: click to mute">🔊</button>
     <button id="ctl" title="Ask to use your mouse and keyboard on their screen">🖱 Ask for control</button>
     <button id="full" title="Full screen (or double-click the picture)">⛶</button>
   </div>

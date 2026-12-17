@@ -136,6 +136,28 @@ async function listSources() {
   }
 }
 
+/**
+ * The sound of the whole computer, the same way as Streaming does it: Windows only gives it together with a
+ * screen, so a small extra screen picture is asked for and dropped at once. Works whether a whole screen or
+ * one window is shared. No sound (or not Windows): sharing goes on without it.
+ */
+async function computerSound() {
+  try {
+    const id = await window.share.screenId();
+    if (!id) return null;
+    const s = await navigator.mediaDevices.getUserMedia({
+      audio: { mandatory: { chromeMediaSource: 'desktop' } },
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: id, maxWidth: 320, maxHeight: 180, maxFrameRate: 1 } },
+    });
+    for (const t of s.getVideoTracks()) t.stop();
+    const a = s.getAudioTracks()[0] || null;
+    if (a) a.contentHint = 'music';
+    return a;
+  } catch {
+    return null;
+  }
+}
+
 async function start(s) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -151,10 +173,12 @@ async function start(s) {
     track.contentHint = 'detail'; // sharp text over smooth motion
     track.onended = stop; // the shared window was closed
   }
+  const sound = await computerSound();
+  if (sound) stream.addTrack(sound);
   isScreen = !!s.screen;
   window.share.chosen({ screen: isScreen, displayId: s.displayId });
   what = s.screen ? 'your screen' : s.name;
-  $('what').textContent = 'Sharing ' + what;
+  $('what').textContent = 'Sharing ' + what + (sound ? ' with sound' : ' (no sound)');
   $('pick').classList.add('hidden');
   $('bar').classList.remove('hidden');
   window.share.compact();
@@ -180,12 +204,17 @@ async function onOffer(from, sdp, name) {
     }
   };
   await pc.setRemoteDescription({ type: 'offer', sdp });
-  // Keep the picture sharp but not too heavy for the network.
+  // Keep the picture sharp but not too heavy for the network; the sound like a sound room (good music quality).
+  // (A viewer with an older LanHub asks for the picture only: the sound is then simply not sent to them.)
   for (const sender of pc.getSenders()) {
+    if (!sender.track) continue;
     const p = sender.getParameters();
     p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
-    p.encodings[0].maxBitrate = 4_000_000;
-    p.degradationPreference = 'maintain-resolution';
+    if (sender.track.kind === 'audio') p.encodings[0].maxBitrate = 128_000;
+    else {
+      p.encodings[0].maxBitrate = 4_000_000;
+      p.degradationPreference = 'maintain-resolution';
+    }
     sender.setParameters(p).catch(() => undefined);
   }
   await pc.setLocalDescription(await pc.createAnswer());

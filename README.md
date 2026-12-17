@@ -60,7 +60,7 @@ If VS Code is on your computer, the setup also adds LanHub to VS Code (then use 
 | 🎮 **Zone** | Games with colleagues: chess, tic-tac-toe, Ludo and Snake. Make a room, others join or watch. |
 | 🎵 **Media** | YouTube in a small floating window, or **sound only** from the cmd window. Recent and saved videos. |
 | 🎧 **Streaming** | Open a sound room: everyone on the network can listen to what your computer plays. |
-| 🖥 **Sharing** | Show your screen to the people you pick. They can ask for control; you allow or say no. |
+| 🖥 **Sharing** | Show your screen to the people you pick, **with your computer's sound** (they can mute it with 🔊). They can ask for control; you allow or say no. |
 | 🙈 **Hide** | The chat looks like a plain cmd window (`Ctrl+Alt+H` in VS Code, or just use `lanhub`). |
 | 🔒 **PIN** | Lock LanHub with a 4-digit PIN. |
 

@@ -21,8 +21,8 @@ const role = ROLES.includes(process.argv[2]) ? process.argv[2] : 'send';
 const hiddenRole = role === 'stream' || role === 'listen';
 // Each kind gets its own profile folder, so they never get in each other's way.
 app.setName(hiddenRole ? 'lan-chess-' + role : 'lan-chess-share');
-// A listener plays sound without anyone clicking in its (hidden) window.
-if (role === 'listen') app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// A listener plays sound without anyone clicking in its (hidden) window; a viewer hears the sharer's sound at once.
+if (role === 'listen' || role === 'view') app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const title = String(process.argv[3] || '');
 const auto = process.env.LANCHESS_SHARE_AUTOPICK === '1'; // tests only: pick the first screen
 

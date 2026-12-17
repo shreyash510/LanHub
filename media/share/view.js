@@ -30,6 +30,8 @@ async function connect() {
   pc?.close();
   pc = new RTCPeerConnection({ iceServers: [] });
   pc.addTransceiver('video', { direction: 'recvonly' });
+  // Their computer's sound too (a sharer with an older LanHub simply sends none).
+  pc.addTransceiver('audio', { direction: 'recvonly' });
   chan = pc.createDataChannel('control', { ordered: true });
   chan.onmessage = (e) => {
     let m;
@@ -41,8 +43,15 @@ async function connect() {
     if (m && m.t === 'control') setControl(m.on ? 'on' : 'off', m.on ? '' : whyText(m.why));
   };
   chan.onclose = () => setControl('off', '');
+  // Picture and sound in one stream, so they play together.
+  const remote = new MediaStream();
   pc.ontrack = (e) => {
-    video.srcObject = e.streams[0] || new MediaStream([e.track]);
+    remote.addTrack(e.track);
+    if (video.srcObject !== remote) video.srcObject = remote;
+    if (e.track.kind === 'audio') {
+      $('snd').classList.remove('hidden');
+      showSound();
+    }
   };
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed') $('msg').textContent = 'The connection was lost.';
@@ -199,6 +208,16 @@ video.addEventListener('dblclick', () => {
   if (control !== 'on') toggleFull(); // while in control, a double-click goes to their screen
 });
 $('full').onclick = toggleFull;
+
+// ── Sound: on by default; the button mutes it (only this window, their sound goes on) ──
+function showSound() {
+  $('snd').textContent = video.muted ? '🔇' : '🔊';
+  $('snd').title = video.muted ? 'Sound is off: click to hear their computer' : 'Sound is on: click to mute';
+}
+$('snd').onclick = () => {
+  video.muted = !video.muted;
+  showSound();
+};
 video.tabIndex = 0;
 
 window.share.on((m) => {
