@@ -109,6 +109,8 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/game', '[number]', 'games: chess, tic-tac-toe, Ludo, Snake', 'games'],
   ['/rooms', '[number]', 'all game rooms on the network: join or watch one', 'games'],
   ['/bot', '[game]', 'nobody to play with? play against the bot', 'games'],
+  ['/again', '', 'play another round with the same players', 'games'],
+  ['/replay', '', 'play another round with the same players', 'games'],
   ['/leave', '', 'leave the game room (outside a game: stop listening)', 'games'],
   ['/share', '', 'share your screen, or see who shares', 'share'],
   ['/watch', '[number|name]', 'watch a shared screen', 'share'],
@@ -124,7 +126,7 @@ const COMMANDS: readonly [string, string, string, Section][] = [
 const ALIASES: Record<string, string> = {
   chats: 'chat', open: 'chat', youtube: 'media', yt: 'media', fwd: 'forward', back: 'rewind', card: 'video',
   audio: 'sound', profile: 'settings', zone: 'game', games: 'game', nextplay: 'next', quit: 'exit', clear: 'cls',
-  '?': 'help', streaming: 'stream', get: 'files',
+  '?': 'help', streaming: 'stream', get: 'files', replay: 'again',
 };
 
 export interface TermHooks {
@@ -690,6 +692,8 @@ export class TermCore {
         return this.sendFile(arg);
       case 'files':
         return this.filesCommand(arg);
+      case 'again':
+        return this.gameCommand('again');
       case 'game':
         return this.gameCommand(arg);
       case 'roll':
@@ -1453,7 +1457,7 @@ export class TermCore {
     const t = text.trim().toLowerCase();
     if (this.mode !== 'game') this.openBoard();
     if (t === 'leave' || t === 'quit') return this.gameCommand('leave');
-    if (t === 'again') return this.chat.zoneAct({ a: 'again' });
+    if (t === 'again' || t === 'replay') return this.chat.zoneAct({ a: 'again' });
     if (t === 'resign' || t === 'give up') return this.chat.zoneAct({ a: 'resign' });
     // Offers a draw, or says yes to the other player's offer.
     if (t === 'draw') return this.chat.zoneAct({ a: 'draw' });
