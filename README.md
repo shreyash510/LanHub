@@ -44,6 +44,11 @@ If VS Code is on your computer, the setup also adds LanHub to VS Code (then use 
 (Alex) C:\work>hi Alex
 ```
 
+**The first time** it asks two things and then gets out of the way: the name colleagues will see,
+and — only if the network does not show anyone — one colleague's IP address, so a network that blocks
+finding people is not a dead end. Adding from **one** side is enough; both computers remember each
+other from then on. It never asks again.
+
 - **Lists are numbered: just type the number.** `/game` → `1` starts chess, `/media lofi` → `2` plays song 2.
 - The prompt shows where you are: `(Alex)` a chat, `(media)` music, `(chess)` a game, `(pick)` a list.
 - A dimmed hint on the empty line says what to type next.
@@ -56,7 +61,7 @@ If VS Code is on your computer, the setup also adds LanHub to VS Code (then use 
 | | |
 |---|---|
 | 💬 **Chat** | One-to-one and groups. Ticks (sent, delivered, seen), reply, edit, delete, reactions. Messages to someone offline are delivered when they come back. |
-| 📎 **Files** | Send files and images (paste with Ctrl+V). |
+| 📎 **Files** | Send files and images in a chat (paste with Ctrl+V), or **send a file or whole folder straight to a device** with `/send`: pick who from the list of people online and it lands in their `Downloads\LanHub` folder. |
 | 🎮 **Zone** | Games with colleagues: chess, tic-tac-toe, Ludo and Snake. Make a room, others join or watch. **Nobody around? Play the bot** 🤖. |
 | 🎵 **Media** | YouTube in a small floating window, or **sound only** from the cmd window. Recent and saved videos. |
 | 🎧 **Streaming** | Open a sound room: everyone on the network can listen to what your computer plays. |
@@ -75,7 +80,7 @@ In a chat, other text is a message. A mistyped command is **never** sent to anyo
 |---|---|
 | `/chat` | Your chats, numbered: type the number. (`/chat 2` or `/chat alex` goes straight there.) |
 | `/reply` · `/edit` · `/del` · `/react` | Shows the last messages, numbered: pick one, then type your answer (or pick an emoji). |
-| `/send` · `/files` | Send a file (type or drag its path), or pick a file of this chat to save. |
+| `/send` · `/files` | Send a file, picture or **whole folder** (type or drag its path), or pick a file of this chat to save. |
 | `/group` | New group, add or remove people, leave. |
 | `/media` | **Music.** Your recent and saved songs, numbered. Type a number to play, or words to search YouTube. |
 | `/pause` · `/resume` · `/stop` · `/next` · `/skip` · `/now` · `/save` | Control the music. `/video` shows it, `/sound` hides it, `/forward` `/rewind` jump 10 s. |
@@ -86,6 +91,34 @@ In a chat, other text is a message. A mistyped command is **never** sent to anyo
 | `/share` · `/watch` | **Screen sharing**: share yours (pick people by number), or watch someone's. |
 | `/settings` | Your name, PIN (typed twice, hidden), auto-lock time, notifications. |
 | `/cls` · `/help` · `/exit` | Clear the screen, what you can type, close. |
+
+### Sending a file or folder
+
+`/send` takes one of two routes, and says which it took:
+
+- **Into the open chat** — when a chat is open and it is a single file of 25 MB or less. It waits there
+  until someone saves it with `/files`, so people who were offline still get it.
+- **Straight to a device** — when there is no chat open, or it is a **folder**, or a file over 25 MB
+  (up to 2 GB, 500 files). It lists the people online, numbered; pick them like `1 3`, and it goes
+  straight to each computer — no chat, nothing kept here.
+
+```
+(media) C:\work>/send C:\work\report
+  send report (3 files)  ·  41.2 MB to whom?
+   1. Alex
+   2. Sam
+   3. Everyone online
+type numbers, like 1 3
+(pick) C:\work>1
+  sending report (41.2 MB) to Alex...
+  Alex: saved in their LanHub folder
+```
+
+What arrives is **saved without asking**, in `Downloads\LanHub`: the file under its own name, a folder
+in a folder of its own. A name already there is never overwritten — the new one becomes `report (2)`.
+Only names are used, never paths: a sender cannot write anywhere but inside that one folder.
+In VS Code it is the same thing from **right-click a file or folder → Send a File or Folder to a Device**,
+or the 📤 button next to someone in **People**.
 
 **In a game** the board updates by itself. Chess: type a move like `e2e4`. Tic-tac-toe: `1`–`9`.
 Ludo: `roll`, then the piece number. Snake: the arrow keys. `/chat` goes back to chatting (the game goes on).

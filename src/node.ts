@@ -37,6 +37,10 @@ export const DEFAULT_PORT = 47800;
 export const MAX_TEXT = 4000;
 export const MAX_NAME = 40;
 export const MAX_FILE = 25 * 1024 * 1024;
+/** A drop (/send straight to a device) may be this big in total, over all its files. */
+export const MAX_DROP = 2 * 1024 * 1024 * 1024;
+/** How many files one drop may carry. */
+export const MAX_DROP_FILES = 500;
 const MAX_MSGS = 500;
 const MAX_GROUP = 50;
 const CHUNK = 48 * 1024;
@@ -204,6 +208,16 @@ type Wire =
   | { t: 'fdata'; req: string; data: string }
   | { t: 'fdone'; req: string }
   | { t: 'ferr'; req: string; reason: string }
+  /**
+   * /send straight to a device: "here comes a file or folder", then its bytes, file by file.
+   * Older versions do not know these and quietly ignore them, so the sender waits for 'dok'
+   * before any bytes go out and says the other LanHub is too old if it never comes.
+   */
+  | { t: 'dput'; req: string; name: string; files: { rel: string; size: number }[] }
+  | { t: 'dok'; req: string }
+  | { t: 'dchunk'; req: string; i: number; data: string }
+  | { t: 'ddone'; req: string }
+  | { t: 'derr'; req: string; reason: string }
   // Zone (older versions ignore these)
   | { t: 'zroom'; room: RoomInfo | null }
   | { t: 'zview'; room: RoomView | null }
@@ -230,6 +244,8 @@ interface Store {
   outbox: Record<string, Item[]>;
   /** The room I own in the Zone. */
   room?: Room;
+  /** The person has been through the first-time setup (their name is their own, not the Windows one). */
+  setup?: boolean;
 }
 
 interface Conn {
@@ -253,6 +269,26 @@ interface Receiving {
   reject: (e: Error) => void;
 }
 
+/** A file or folder arriving from one person's /send, while it is being written. */
+interface Dropping {
+  conn: Conn;
+  from: string;
+  /** What the sender called it (already made safe). */
+  name: string;
+  /** Where it is being written, under the drops folder. */
+  dir: string;
+  /** Safe relative paths and sizes, in the order the bytes come. */
+  files: { rel: string; size: number }[];
+  /** A single file saved straight into the drops folder, under this free name. */
+  rename?: string;
+  /** Which file is being written now. */
+  i: number;
+  out?: fs.WriteStream;
+  /** Bytes written into the file now open. */
+  got: number;
+  bytes: number;
+}
+
 export interface NodeEvents {
   /** Something changed: contacts, online, chats list, ticks. */
   changed: [];
@@ -266,6 +302,8 @@ export interface NodeEvents {
   sroom: [from: string, on: boolean, title: string, n: number];
   /** Someone reacted to a message ("" = took the reaction away). */
   reaction: [key: string, msg: Msg, from: string, emoji: string];
+  /** A file or folder someone sent straight to this computer arrived; it is saved in `dir`. */
+  drop: [from: string, name: string, dir: string, files: number, bytes: number];
 }
 
 export interface NodeOptions {
@@ -278,6 +316,11 @@ export interface NodeOptions {
   discoveryPort?: number | false;
   /** This LanHub version (told to others, for updates). */
   version?: string;
+  /**
+   * Where a file or folder someone sends straight here is saved.
+   * Default: the Downloads folder, in a "LanHub" folder of its own.
+   */
+  dropDir?: string;
 }
 
 // ───────────────────────────── Helpers ─────────────────────────────
@@ -305,6 +348,44 @@ export function cleanFileName(name: unknown): string {
     .replace(/^[\s.]+|[\s.]+$/g, '')
     .slice(0, 120);
   return s || 'file';
+}
+
+/**
+ * A safe relative path inside a dropped folder: every part is cleaned the same way a file name is,
+ * and "..", "." and absolute paths (c:\, \\server, /etc) cannot survive it. Returns '' if nothing
+ * usable is left, and the drop is then refused — so a drop can only ever write inside its own folder.
+ */
+export function cleanRelPath(rel: unknown): string {
+  const parts = (typeof rel === 'string' ? rel : '')
+    .split(/[\\/]+/)
+    .filter((p) => p && p !== '.' && p !== '..' && !/^[a-zA-Z]:$/.test(p))
+    .map((p) => cleanFileName(p));
+  // A long path can still be rejected by the file system; keep it short enough to be safe.
+  return parts.length && parts.length <= 20 && parts.join('/').length <= 400 ? parts.join('/') : '';
+}
+
+/** The folder a drop is saved in: "<name>", or "<name> (2)" if that is taken. */
+function freeFolder(parent: string, name: string): string {
+  for (let n = 1; n < 500; n++) {
+    const dir = path.join(parent, n === 1 ? name : `${name} (${n})`);
+    if (!fs.existsSync(dir)) return dir;
+  }
+  return path.join(parent, `${name} (${Date.now()})`);
+}
+
+/** A size people can read: 812 B, 44 KB, 1.3 MB, 2.1 GB. */
+export function humanSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+/** The Downloads folder, with a LanHub folder of its own inside it. */
+function defaultDropDir(): string {
+  const home = os.homedir();
+  const downloads = path.join(home, 'Downloads');
+  return path.join(fs.existsSync(downloads) ? downloads : home, 'LanHub');
 }
 
 function cleanFile(f: unknown): FileRef | undefined {
@@ -428,12 +509,48 @@ function writeAsync(socket: net.Socket, msg: Wire): Promise<void> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Is `target` inside `root`? (Used so a dropped folder can never write outside itself.) */
+function inside(root: string, target: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/** Every file under a folder, with its path relative to it. Symlinks are left alone. */
+async function walk(root: string, rel: string, out: { abs: string; rel: string; size: number }[]): Promise<void> {
+  if (out.length > MAX_DROP_FILES || rel.split('/').length > 20) return;
+  const here = rel ? path.join(root, ...rel.split('/')) : root;
+  for (const e of await fs.promises.readdir(here, { withFileTypes: true })) {
+    const name = cleanFileName(e.name);
+    const next = rel ? `${rel}/${name}` : name;
+    if (e.isDirectory()) await walk(root, next, out);
+    else if (e.isFile()) {
+      // Empty files go too: they are part of the folder, so leaving them out would change it.
+      const stat = await fs.promises.stat(path.join(here, e.name));
+      out.push({ abs: path.join(here, e.name), rel: next, size: stat.size });
+    }
+    if (out.length > MAX_DROP_FILES) return;
+  }
+}
+
+/** A free file name in a folder: "report.pdf", or "report (2).pdf" if that is taken. */
+function freeName(dir: string, name: string): string {
+  const ext = path.extname(name);
+  const base = name.slice(0, name.length - ext.length) || 'file';
+  for (let n = 1; n < 500; n++) {
+    const candidate = n === 1 ? name : `${base} (${n})${ext}`;
+    if (!fs.existsSync(path.join(dir, candidate))) return candidate;
+  }
+  return `${base} (${Date.now()})${ext}`;
+}
+
 // ───────────────────────────── Node ─────────────────────────────
 
 export class ChatNode extends EventEmitter<NodeEvents> {
   private store: Store;
   private readonly storePath: string;
   private readonly filesDir: string;
+  /** Where a file or folder someone sends straight here is saved. */
+  readonly dropDir: string;
   private readonly wantPort: number;
   private readonly discoveryPort: number | false;
 
@@ -445,6 +562,10 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   private allConns = new Set<Conn>();
   private connecting = new Set<string>();
   private receiving = new Map<string, Receiving>();
+  /** Files and folders arriving from someone's /send, while they are being written. */
+  private dropping = new Map<string, Dropping>();
+  /** My own /send transfers, waiting for the other side to say it is ready. */
+  private sending = new Map<string, { conn: Conn; ok: () => void; fail: (e: Error) => void }>();
   private saveTimer?: NodeJS.Timeout;
   private lastOnline = '';
   private running = false;
@@ -460,6 +581,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.version = isVer(opts.version) ? opts.version : '0.0.0';
     this.storePath = path.join(opts.dataDir, 'store.json');
     this.filesDir = path.join(opts.dataDir, 'files');
+    this.dropDir = opts.dropDir ?? defaultDropDir();
     this.wantPort = opts.port ?? DEFAULT_PORT;
     this.discoveryPort = opts.discoveryPort === undefined ? DEFAULT_PORT + 1 : opts.discoveryPort;
     this.store = this.load();
@@ -574,6 +696,9 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.allConns.clear();
     this.conns.clear();
     for (const r of this.receiving.values()) r.reject(new Error('Closed.'));
+    for (const req of [...this.dropping.keys()]) this.dropFailed(req);
+    for (const s of this.sending.values()) s.fail(new Error('Closed.'));
+    this.sending.clear();
     this.server?.close();
     this.server = undefined;
     const udp = this.udp;
@@ -722,6 +847,13 @@ export class ChatNode extends EventEmitter<NodeEvents> {
           this.receiving.delete(req);
           r.reject(new Error('Connection lost.'));
         }
+      }
+      // A file or folder that was arriving over this connection will never finish: clear it away.
+      for (const [req, d] of this.dropping) if (d.conn === conn) this.dropFailed(req);
+      for (const [req, s] of this.sending) {
+        if (s.conn !== conn) continue;
+        this.sending.delete(req);
+        s.fail(new Error('Connection lost.'));
       }
       if (conn.id && this.conns.get(conn.id) === conn) {
         this.conns.delete(conn.id);
@@ -884,6 +1016,26 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       case 'ferr':
         this.receiving.get(String(msg.req))?.reject(new Error(cleanText(msg.reason) || 'Could not get the file.'));
         break;
+      case 'dput':
+        this.onDropStart(conn, peer, msg);
+        break;
+      case 'dok':
+        this.sending.get(String(msg.req))?.ok();
+        break;
+      case 'dchunk':
+        this.onDropChunk(String(msg.req).slice(0, 40), msg.i, msg.data);
+        break;
+      case 'ddone':
+        this.onDropDone(String(msg.req).slice(0, 40));
+        break;
+      case 'derr': {
+        const req = String(msg.req).slice(0, 40);
+        const why = cleanText(msg.reason) || 'It could not be sent.';
+        // Either my own send was refused, or the sender gave up on one arriving here.
+        this.sending.get(req)?.fail(new Error(`${this.nameOf(peer)}: ${why}`));
+        this.dropFailed(req);
+        break;
+      }
     }
   }
 
@@ -1383,6 +1535,18 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.changed();
   }
 
+  /** First time on this computer: nothing has been set up and nobody is known yet. */
+  get needsSetup(): boolean {
+    return !this.store.setup && !Object.keys(this.store.contacts).length;
+  }
+
+  /** The first-time setup is over; do not ask again. */
+  finishSetup() {
+    this.store.setup = true;
+    this.saveSoon();
+    this.changed();
+  }
+
   /** Add someone by IP address (for networks where people do not show up by themselves). */
   async addByAddress(ip: string, port = DEFAULT_PORT): Promise<Contact> {
     if (!this.running) throw new Error('LanHub is not running in this window.');
@@ -1497,6 +1661,207 @@ export class ChatNode extends EventEmitter<NodeEvents> {
       return;
     }
     await this.streamFile(conn, req, p);
+  }
+
+  // ── /send straight to a device: a file or whole folder, no chat in between ──
+
+  /**
+   * What `/send <path>` would send: the files under it (a single file is one), and the total size.
+   * Throws if the path does not exist, is empty, or is past the limits.
+   */
+  static async look(srcPath: string): Promise<{ name: string; folder: boolean; files: { abs: string; rel: string; size: number }[]; bytes: number }> {
+    const abs = path.resolve(srcPath);
+    const stat = await fs.promises.stat(abs);
+    const name = cleanFileName(path.basename(abs)) || 'drop';
+    const files: { abs: string; rel: string; size: number }[] = [];
+    if (stat.isFile()) files.push({ abs, rel: cleanFileName(path.basename(abs)), size: stat.size });
+    else if (stat.isDirectory()) await walk(abs, '', files);
+    else throw new Error('This is neither a file nor a folder.');
+    if (!files.length) throw new Error('That folder is empty.');
+    if (files.length > MAX_DROP_FILES) throw new Error(`That is ${files.length} files; ${MAX_DROP_FILES} is the most one send can carry.`);
+    const bytes = files.reduce((n, f) => n + f.size, 0);
+    if (bytes > MAX_DROP) throw new Error('That is bigger than 2 GB, which is the most one send can carry.');
+    return { name, folder: stat.isDirectory(), files, bytes };
+  }
+
+  /**
+   * Send a file or folder straight to one person's computer. It is saved in their LanHub
+   * folder under Downloads; nothing of it is kept here or put in a chat.
+   */
+  async dropTo(peer: string, srcPath: string, progress?: Progress): Promise<void> {
+    const { name, files, bytes } = await ChatNode.look(srcPath);
+    const conn = await this.connection(peer);
+    const req = newId();
+    // Wait for the other side to say it is ready: an older LanHub does not know 'dput' at all.
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.sending.delete(req);
+        reject(new Error(`${this.nameOf(peer)} could not take it. Their LanHub may be older than 0.25.0.`));
+      }, timing.connectTimeoutMs);
+      this.sending.set(req, {
+        conn,
+        ok: () => {
+          clearTimeout(timer);
+          this.sending.delete(req);
+          resolve();
+        },
+        fail: (e) => {
+          clearTimeout(timer);
+          this.sending.delete(req);
+          reject(e.message === 'Connection lost.' ? new Error(`${this.nameOf(peer)} went offline. Nothing was saved there.`) : e);
+        },
+      });
+      write(conn.socket, { t: 'dput', req, name, files: files.map((f) => ({ rel: f.rel, size: f.size })) });
+    });
+    let sent = 0;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const fh = await fs.promises.open(files[i].abs, 'r');
+        try {
+          const buf = Buffer.alloc(CHUNK);
+          for (;;) {
+            const { bytesRead } = await fh.read(buf, 0, CHUNK, null);
+            if (bytesRead === 0) break;
+            await writeAsync(conn.socket, { t: 'dchunk', req, i, data: buf.subarray(0, bytesRead).toString('base64') });
+            sent += bytesRead;
+            progress?.(sent, bytes);
+          }
+        } finally {
+          await fh.close();
+        }
+      }
+      await writeAsync(conn.socket, { t: 'ddone', req });
+    } catch (e) {
+      write(conn.socket, { t: 'derr', req, reason: 'The send stopped.' });
+      if ((e as Error).message === 'Connection lost.') throw new Error(`${this.nameOf(peer)} went offline. Nothing was saved there.`);
+      throw e;
+    }
+  }
+
+  /** Someone starts sending a file or folder: make its folder and get ready for the bytes. */
+  private onDropStart(conn: Conn, from: string, msg: Wire & { t: 'dput' }) {
+    const req = String(msg.req).slice(0, 40);
+    const refuse = (reason: string) => write(conn.socket, { t: 'derr', req, reason });
+    if (this.dropping.has(req)) return;
+    // One at a time from one person, so a flood cannot open many folders at once.
+    for (const d of this.dropping.values()) if (d.from === from) return refuse('Still saving the last one; try again in a moment.');
+    const raw = Array.isArray(msg.files) ? msg.files : [];
+    if (!raw.length || raw.length > MAX_DROP_FILES) return refuse('That is too many files.');
+    const files: { rel: string; size: number }[] = [];
+    let bytes = 0;
+    const seen = new Set<string>();
+    for (const f of raw) {
+      const rel = cleanRelPath((f as { rel?: unknown })?.rel);
+      const size = Number((f as { size?: unknown })?.size);
+      if (!rel || seen.has(rel.toLowerCase()) || !Number.isInteger(size) || size < 0) return refuse('That did not look right.');
+      seen.add(rel.toLowerCase());
+      files.push({ rel, size });
+      bytes += size;
+      if (bytes > MAX_DROP) return refuse('That is bigger than 2 GB.');
+    }
+    const name = cleanFileName(msg.name) || 'drop';
+    // One file goes straight into the drops folder (under a free name); a folder gets a folder.
+    const single = files.length === 1 && !files[0].rel.includes('/');
+    let dir: string;
+    let rename: string | undefined;
+    try {
+      fs.mkdirSync(this.dropDir, { recursive: true });
+      if (single) {
+        dir = this.dropDir;
+        rename = freeName(this.dropDir, files[0].rel);
+      } else {
+        dir = freeFolder(this.dropDir, name);
+        fs.mkdirSync(dir, { recursive: true });
+      }
+    } catch {
+      return refuse('It could not be saved there.');
+    }
+    const d: Dropping = { conn, from, name: single ? rename! : path.basename(dir), dir, files, rename, i: 0, got: 0, bytes };
+    this.dropping.set(req, d);
+    // Empty files carry no bytes, so make them here and move past them.
+    if (!this.makeEmpty(req, d)) return;
+    write(conn.socket, { t: 'dok', req });
+  }
+
+  /**
+   * Make every empty file waiting at the front of the queue, so the bytes that come next belong to
+   * the first file that actually has any. False means the drop was given up on.
+   */
+  private makeEmpty(req: string, d: Dropping): boolean {
+    while (d.i < d.files.length && d.files[d.i].size === 0) {
+      const target = path.join(d.dir, ...(d.rename ?? d.files[d.i].rel).split('/'));
+      if (!inside(d.dir, target)) {
+        this.dropFailed(req, 'That path is not allowed.');
+        return false;
+      }
+      try {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, '');
+      } catch {
+        this.dropFailed(req, 'It could not be written.');
+        return false;
+      }
+      d.i++;
+    }
+    return true;
+  }
+
+  /** The bytes of a dropped file, in order. */
+  private onDropChunk(req: string, i: unknown, data: unknown) {
+    const d = this.dropping.get(req);
+    if (!d) return;
+    const buf = Buffer.from(String(data), 'base64');
+    if (Number(i) !== d.i) return this.dropFailed(req, 'The files did not arrive in order.');
+    const file = d.files[d.i];
+    if (!file) return this.dropFailed(req, 'The files did not arrive correctly.');
+    if (!d.out) {
+      const target = path.join(d.dir, ...(d.rename ?? file.rel).split('/'));
+      // Belt and braces: cleanRelPath already made this safe, so never write outside the folder.
+      if (!inside(d.dir, target)) return this.dropFailed(req, 'That path is not allowed.');
+      try {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        d.out = fs.createWriteStream(target);
+        d.out.on('error', () => this.dropFailed(req, 'It could not be written.'));
+      } catch {
+        return this.dropFailed(req, 'It could not be written.');
+      }
+    }
+    d.got += buf.length;
+    if (d.got > file.size) return this.dropFailed(req, 'More arrived than was promised.');
+    d.out.write(buf);
+    if (d.got === file.size) {
+      const out = d.out;
+      d.out = undefined;
+      d.got = 0;
+      d.i++;
+      out.end();
+      this.makeEmpty(req, d);
+    }
+  }
+
+  /** The sender says that was all: tell whoever is watching, so they see where it landed. */
+  private onDropDone(req: string) {
+    const d = this.dropping.get(req);
+    if (!d) return;
+    this.dropping.delete(req);
+    if (d.i !== d.files.length || d.out) {
+      d.out?.destroy();
+      return;
+    }
+    this.emit('drop', d.from, d.name, d.dir, d.files.length, d.bytes);
+    this.changed();
+  }
+
+  /** Something went wrong (or the sender gave up): stop writing and take the half-written files away. */
+  private dropFailed(req: string, reason?: string) {
+    const d = this.dropping.get(req);
+    if (!d) return;
+    this.dropping.delete(req);
+    d.out?.destroy();
+    if (reason) write(d.conn.socket, { t: 'derr', req, reason });
+    // Leave nothing half-written behind: the whole folder, or the one file.
+    const half = d.rename ? path.join(d.dir, d.rename) : d.dir;
+    if (half !== this.dropDir) fs.promises.rm(half, { recursive: true, force: true }).catch(() => undefined);
   }
 
   // ── Updates from a colleague ──

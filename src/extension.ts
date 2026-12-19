@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, isImage, localAddresses, MAX_AUTO_IMAGE, MAX_FILE, Msg, FileRef } from './node';
+import { ChatNode, cleanFileName, cleanName, DEFAULT_PORT, humanSize, isImage, localAddresses, MAX_AUTO_IMAGE, MAX_FILE, Msg, FileRef } from './node';
 import { ChatViewProvider, ViewState } from './chatView';
 import { PeopleView } from './peopleView';
 import { Taskbar } from './taskbar';
@@ -1089,6 +1089,17 @@ export async function activate(context: vscode.ExtensionContext) {
       .showInformationMessage(`${chat.nameOf(from)} reacted ${emoji} to: "${what}"`, 'Open chat')
       .then((pick) => pick && openChat(key));
   });
+  // Someone sent a file or folder straight here (/send): say so, and offer to open the folder.
+  chat.on('drop', (from, name, dir, files, bytes) => {
+    const what = files > 1 ? `${name} (${files} files, ${humanSize(bytes)})` : `${name} (${humanSize(bytes)})`;
+    const line = `${chat.nameOf(from)} sent ${what}  ·  saved in ${dir}`;
+    hiddenTerm.notice(line);
+    termHost.notice(line);
+    if (!unlocked()) return;
+    void vscode.window
+      .showInformationMessage(`${chat.nameOf(from)} sent ${what}`, 'Show in folder')
+      .then((pick) => pick && vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(dir)));
+  });
   chat.on('message', (key, m, mine) => {
     update();
     if (!mine && !m.system) {
@@ -1159,6 +1170,59 @@ export async function activate(context: vscode.ExtensionContext) {
         id = pick?.id;
       }
       if (id) await sharing.askToSee(id);
+    }),
+    /** Send a file or whole folder straight to the people you pick; it lands in their LanHub folder. */
+    vscode.commands.registerCommand('lanChess.sendTo', async (arg?: vscode.Uri | { id?: string }) => {
+      if (!unlocked()) return view.reveal();
+      // From the Explorer: a file or folder. From the People view: the person to send to.
+      let src = arg instanceof vscode.Uri ? arg.fsPath : undefined;
+      const toId = arg instanceof vscode.Uri ? undefined : arg?.id;
+      if (!src) {
+        const picked = await vscode.window.showOpenDialog({
+          title: 'Send to a device',
+          openLabel: 'Send',
+          canSelectFiles: true,
+          canSelectFolders: true,
+          canSelectMany: false,
+        });
+        src = picked?.[0]?.fsPath;
+      }
+      if (!src) return;
+      let look: Awaited<ReturnType<typeof ChatNode.look>>;
+      try {
+        look = await ChatNode.look(src);
+      } catch (e) {
+        return void vscode.window.showWarningMessage((e as Error).message);
+      }
+      const online = chat.contacts().filter((c) => c.online);
+      if (!online.length) return void vscode.window.showInformationMessage('Nobody is online to send it to right now.');
+      const what = look.folder ? `${look.name} — ${look.files.length} files, ${humanSize(look.bytes)}` : `${look.name} — ${humanSize(look.bytes)}`;
+      const already = toId && online.find((c) => c.id === toId);
+      const who = already
+        ? [{ label: already.name, id: already.id }]
+        : await vscode.window.showQuickPick(
+            online.map((c) => ({ label: '$(person) ' + c.name, id: c.id })),
+            { title: `Send ${what}`, placeHolder: 'Who gets it? It is saved in their LanHub folder.', canPickMany: true }
+          );
+      if (!who?.length) return;
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Sending ${look.name}`, cancellable: false }, async (progress) => {
+        const failed: string[] = [];
+        for (const target of who) {
+          let last = 0;
+          progress.report({ message: chat.nameOf(target.id) });
+          try {
+            await chat.dropTo(target.id, src!, (done, all) => {
+              progress.report({ increment: ((done - last) / all) * (100 / who.length), message: `${chat.nameOf(target.id)} — ${humanSize(done)} of ${humanSize(all)}` });
+              last = done;
+            });
+          } catch (e) {
+            failed.push(`${chat.nameOf(target.id)}: ${(e as Error).message}`);
+          }
+        }
+        const sent = who.length - failed.length;
+        if (sent) void vscode.window.showInformationMessage(`Sent ${look.name} to ${sent} of ${who.length}.`);
+        if (failed.length) void vscode.window.showWarningMessage(`Could not send to — ${failed.join('  ·  ')}`);
+      });
     }),
     vscode.commands.registerCommand('lanChess.shareShow', () => sharing.showSender()),
     vscode.commands.registerCommand('lanChess.shareWatch', (id?: string) => {

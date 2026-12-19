@@ -1,8 +1,8 @@
 {
   "name": "vscode-chess",
   "displayName": "LanHub",
-  "description": "Your office on the local network: chat and groups, games, media, screen sharing and more. Inside VS Code or any cmd window (lanhub). No server, no sign-up.",
-  "version": "0.24.2",
+  "description": "Your office on the local network: chat and groups, games, media, screen sharing, sending files and folders to any device, and more. Inside VS Code or any cmd window (lanhub). No server, no sign-up.",
+  "version": "0.25.0",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {
@@ -129,6 +129,12 @@
         "title": "Open the Zone",
         "category": "LanHub",
         "icon": "$(game)"
+      },
+      {
+        "command": "lanChess.sendTo",
+        "title": "Send a File or Folder to a Device",
+        "category": "LanHub",
+        "icon": "$(cloud-upload)"
       },
       {
         "command": "lanChess.shareStart",
@@ -320,6 +326,17 @@
           "command": "lanChess.shareAsk",
           "when": "view == lanChess.people && viewItem == personOnline",
           "group": "share@1"
+        },
+        {
+          "command": "lanChess.sendTo",
+          "when": "view == lanChess.people && viewItem == personOnline",
+          "group": "share@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "lanChess.sendTo",
+          "group": "6_copypath@100"
         }
       ]
     },

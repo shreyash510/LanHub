@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
-import { ChatNode, cleanFileName, Msg, timing } from '../node';
+import { ChatNode, cleanFileName, cleanRelPath, Msg, timing } from '../node';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lanchess-node-'));
 const nodes: ChatNode[] = [];
@@ -34,13 +34,15 @@ function until(check: () => boolean, what: string, ms = 4000): Promise<void> {
 
 let dirN = 0;
 async function makeNode(name: string, dir = path.join(tmp, `n${dirN++}`), port = 0) {
-  const n = new ChatNode({ dataDir: dir, name, port, discoveryPort: false });
+  const n = new ChatNode({ dataDir: dir, name, port, discoveryPort: false, dropDir: path.join(dir, 'drops') });
   const err = await n.start();
   assert.equal(err, undefined);
   nodes.push(n);
   const got: { key: string; m: Msg; mine: boolean }[] = [];
   n.on('message', (key, m, mine) => got.push({ key, m, mine }));
-  return { n, got, dir };
+  const drops: { from: string; name: string; dir: string; files: number; bytes: number }[] = [];
+  n.on('drop', (from, name, at, files, bytes) => drops.push({ from, name, dir: at, files, bytes }));
+  return { n, got, drops, dir, dropDir: path.join(dir, 'drops') };
 }
 
 const texts = (got: { m: Msg }[], key?: string) =>
@@ -172,6 +174,119 @@ test('files: share in a chat, the other person saves the same bytes', async () =
   // Sender offline: clear message.
   a.n.stop();
   await assert.rejects(b.n.downloadFile(f, path.join(tmp, 'x.pdf')), /offline/);
+});
+
+test('/send straight to a device: one file lands in the other LanHub folder', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const src = path.join(tmp, 'notes.txt');
+  const bytes = randomBytes(300 * 1024 + 11);
+  fs.writeFileSync(src, bytes);
+
+  let last = 0;
+  await a.n.dropTo(b.n.me.id, src, (done) => (last = done));
+  await until(() => b.drops.length === 1, 'bob got the drop');
+  assert.equal(last, bytes.length);
+  const got = b.drops[0];
+  assert.deepEqual({ name: got.name, files: got.files, bytes: got.bytes }, { name: 'notes.txt', files: 1, bytes: bytes.length });
+  assert.ok(fs.readFileSync(path.join(b.dropDir, 'notes.txt')).equals(bytes));
+  // Nothing went into a chat: this does not touch messages.
+  assert.equal(b.got.length, 0);
+
+  // Sent again: the first copy is kept, the second gets a free name.
+  await a.n.dropTo(b.n.me.id, src);
+  await until(() => b.drops.length === 2, 'second drop');
+  assert.equal(b.drops[1].name, 'notes (2).txt');
+  assert.ok(fs.readFileSync(path.join(b.dropDir, 'notes (2).txt')).equals(bytes));
+});
+
+test('/send straight to a device: a whole folder, with the folders inside it', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+  const src = path.join(tmp, 'work');
+  fs.mkdirSync(path.join(src, 'pics', 'deep'), { recursive: true });
+  const one = randomBytes(1024);
+  const two = randomBytes(70 * 1024);
+  fs.writeFileSync(path.join(src, 'read me.txt'), one);
+  fs.writeFileSync(path.join(src, 'pics', 'deep', 'a.bin'), two);
+
+  // An empty file is part of the folder, so it goes too.
+  fs.writeFileSync(path.join(src, 'pics', 'empty.log'), '');
+
+  const look = await ChatNode.look(src);
+  assert.deepEqual({ name: look.name, folder: look.folder, files: look.files.length, bytes: look.bytes }, { name: 'work', folder: true, files: 3, bytes: one.length + two.length });
+
+  await a.n.dropTo(b.n.me.id, src);
+  await until(() => b.drops.length === 1, 'folder arrived');
+  assert.deepEqual({ name: b.drops[0].name, files: b.drops[0].files }, { name: 'work', files: 3 });
+  assert.ok(fs.readFileSync(path.join(b.dropDir, 'work', 'read me.txt')).equals(one));
+  assert.ok(fs.readFileSync(path.join(b.dropDir, 'work', 'pics', 'deep', 'a.bin')).equals(two));
+  assert.equal(fs.readFileSync(path.join(b.dropDir, 'work', 'pics', 'empty.log')).length, 0);
+
+  // A second folder of the same name goes next to the first, never over it.
+  await a.n.dropTo(b.n.me.id, src);
+  await until(() => b.drops.length === 2, 'second folder');
+  assert.equal(b.drops[1].name, 'work (2)');
+  assert.ok(fs.existsSync(path.join(b.dropDir, 'work (2)', 'read me.txt')));
+});
+
+test('/send straight to a device: what it refuses, and when the other side is gone', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+
+  const empty = path.join(tmp, 'nothing-here');
+  fs.mkdirSync(empty, { recursive: true });
+  await assert.rejects(ChatNode.look(empty), /empty/);
+  await assert.rejects(ChatNode.look(path.join(tmp, 'no-such-thing')), /ENOENT/);
+
+  // A drop is not a chat message, so it needs the person, not a chat key.
+  b.n.stop();
+  await assert.rejects(a.n.dropTo(b.n.me.id, path.join(tmp, 'notes.txt')), /offline|could not take it/);
+});
+
+test('first-time setup is asked once, and not at all once somebody is known', async () => {
+  const a = await makeNode('Asha');
+  // Nothing set up and nobody known: the cmd screen asks.
+  assert.equal(a.n.needsSetup, true);
+  a.n.setName('Asha Patel');
+  assert.equal(a.n.me.name, 'Asha Patel');
+  // Still asking until the person is through it (the name alone does not finish it).
+  assert.equal(a.n.needsSetup, true);
+  a.n.finishSetup();
+  assert.equal(a.n.needsSetup, false);
+
+  // A second computer: knowing someone is enough, so it never asks.
+  const b = await makeNode('Bob');
+  assert.equal(b.n.needsSetup, true);
+  await b.n.addByAddress('127.0.0.1', a.n.port);
+  assert.equal(b.n.needsSetup, false);
+  assert.equal(b.n.contacts()[0].name, 'Asha Patel');
+  // Adding from one side is enough: Asha knows Bob too, without doing anything.
+  await until(() => a.n.contacts().some((c) => c.name === 'Bob'), 'asha learned bob');
+});
+
+test('cleanRelPath: a dropped folder can never write outside itself', () => {
+  assert.equal(cleanRelPath('pics/a.png'), 'pics/a.png');
+  assert.equal(cleanRelPath('pics\\deep\\a.png'), 'pics/deep/a.png');
+  // Climbing out, in every spelling.
+  assert.equal(cleanRelPath('../../etc/passwd'), 'etc/passwd');
+  assert.equal(cleanRelPath('..\\..\\Windows\\System32\\evil.dll'), 'Windows/System32/evil.dll');
+  assert.equal(cleanRelPath('a/../../b'), 'a/b');
+  // Absolute paths lose what makes them absolute.
+  assert.equal(cleanRelPath('/etc/passwd'), 'etc/passwd');
+  assert.equal(cleanRelPath('C:\\Windows\\evil.dll'), 'Windows/evil.dll');
+  assert.equal(cleanRelPath('\\\\server\\share\\x'), 'server/share/x');
+  // Nothing usable left, or silly, is refused outright.
+  assert.equal(cleanRelPath('..'), '');
+  assert.equal(cleanRelPath('/'), '');
+  assert.equal(cleanRelPath(''), '');
+  assert.equal(cleanRelPath(null), '');
+  assert.equal(cleanRelPath('a/'.repeat(30) + 'x'), '');
+  // Characters Windows does not allow in a name are replaced, not kept.
+  assert.equal(cleanRelPath('a/b:c*d?.txt'), 'a/b_c_d_.txt');
 });
 
 test('reactions: add, change, remove; works in groups', async () => {

@@ -1,7 +1,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import type { MediaText } from './media/core';
-import { ChatNode, FileRef, Msg } from './node';
+import { ChatNode, FileRef, humanSize, MAX_FILE, Msg } from './node';
 import type { GameId, RoomView, ZoneAction } from './zone';
 import type { StreamControl, StreamState } from './stream';
 
@@ -32,6 +32,8 @@ interface Ask {
   placeholder: string;
   secret?: boolean;
   handle: (text: string) => unknown;
+  /** Enter on an empty line: keep what is suggested, or skip the step (instead of cancelling). */
+  onEmpty?: () => unknown;
 }
 
 /** A character class from code point ranges. */
@@ -71,8 +73,8 @@ const clock = (sec?: number) => {
   const ss = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 };
-const size = (bytes: number) =>
-  bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+/** 812 B, 44 KB, 1.3 MB, 2.1 GB (shared with the rest of LanHub). */
+const size = humanSize;
 /** A color code like ESC[2m (made from char 27, so this file has no hidden characters). */
 const COLOR_CODE = new RegExp(String.fromCharCode(27) + '[[][0-9;]*m', 'g');
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
@@ -87,8 +89,8 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/edit', '[number]', 'change one of your messages', 'chat'],
   ['/del', '[number]', 'delete one of your messages', 'chat'],
   ['/react', '[number]', 'react to a message', 'chat'],
-  ['/send', '[file path]', 'send a file or picture', 'chat'],
-  ['/files', '', 'files in this chat (pick one to save it)', 'chat'],
+  ['/send', '[path]', 'send a file, picture or whole folder', 'chat'],
+  ['/files', '', 'files waiting in this chat (pick one to save it)', 'chat'],
   ['/group', '', 'new group, add or remove people, leave', 'chat'],
   ['/media', '[words]', 'music: your list, or search YouTube', 'media'],
   ['/pause', '', 'pause the music', 'media'],
@@ -119,9 +121,23 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/notes', '', 'move the chat to a notes.txt tab', 'you'],
   ['/show', '', 'back to the normal chat panel', 'you'],
   ['/cls', '', 'clear the screen', 'you'],
-  ['/help', '[chat|media|rooms|games]', 'what you can type', 'you'],
+  ['/help', '[chat|media|rooms|games|share|you]', 'what you can type', 'you'],
   ['/exit', '', 'close LanHub', 'you'],
 ];
+/** Extra lines under `/help <section>`, for what one line per command cannot say. */
+const NOTES: Partial<Record<Section, string[]>> = {
+  chat: [
+    '',
+    '  /send takes one of two ways, and says which it took:',
+    '    into this chat      one file up to 25 MB, with a chat open. It waits here until',
+    '                        someone saves it with /files, so people offline still get it.',
+    '    straight to them    a folder, anything bigger, or no chat open. It lists who is',
+    '                        online, numbered: pick them like 1 3 and it goes to each',
+    '                        computer, into their Downloads\\LanHub folder, right away.',
+    '  Up to 2 GB and 500 files. Both sides need LanHub 0.25.0 or newer, and to be online.',
+  ],
+};
+
 /** Old or other names that still work. They do not show in suggestions. */
 const ALIASES: Record<string, string> = {
   chats: 'chat', open: 'chat', youtube: 'media', yt: 'media', fwd: 'forward', back: 'rewind', card: 'video',
@@ -182,6 +198,8 @@ export class TermCore {
   private picks: Pick[] = [];
   private menu?: Menu;
   private ask?: Ask;
+  /** The wait in step 2 of the first-time setup. */
+  private setupTimer?: NodeJS.Timeout;
   private typingSent = 0;
   private lastCtrlC = 0;
   private newCount = 0;
@@ -221,6 +239,7 @@ export class TermCore {
     this.mode = 'chat';
     this.menu = undefined;
     this.ask = undefined;
+    clearTimeout(this.setupTimer);
     if (this.key) this.chat.sendTyping(this.key, false);
     this.ready = false;
     this.setLine('');
@@ -347,10 +366,96 @@ export class TermCore {
     if (this.mode === 'yt') {
       this.mode = 'chat';
       this.enterMedia();
+    } else if (this.chat.needsSetup) {
+      // First time on this computer: ask the few things LanHub cannot guess.
+      this.setup();
     } else if (width(this.cwd() + this.placeholder()) >= this.cols) {
       // The folder in the prompt is long: the hint does not fit after it, so it shows once as a line.
       this.print([`  ${this.placeholder()}`]);
     } else this.redraw();
+  }
+
+  // ── The first time on this computer ──
+
+  /**
+   * Nobody has to sign up, but two things LanHub cannot guess are worth asking once: the name
+   * colleagues will see, and — on a network that blocks finding people — one colleague's IP address.
+   */
+  private setup() {
+    const suggested = clean(this.chat.me.name);
+    this.print([
+      '',
+      '  Welcome to LanHub.',
+      '  No account and no server: people on this network find each other by themselves.',
+      '',
+      '  [1/2]  Your name, as colleagues will see it.',
+      `         Press Enter to keep "${suggested}".`,
+    ]);
+    this.ask = {
+      label: 'name',
+      placeholder: `your name, or Enter for "${suggested}"`,
+      handle: (n) => {
+        this.chat.setName(n);
+        this.print([`         you are "${clean(this.chat.me.name)}"  ·  /settings changes it later`]);
+        this.setupPeople();
+      },
+      onEmpty: () => this.setupPeople(),
+    };
+    this.redraw();
+  }
+
+  /** Step 2: wait for the network to answer, and offer an IP address if it does not. */
+  private setupPeople() {
+    this.print(['', '  [2/2]  Looking for people on this network...']);
+    clearTimeout(this.setupTimer);
+    this.setupTimer = setTimeout(() => {
+      const people = this.chat.contacts();
+      if (people.length) {
+        this.print([`         found ${people.map((p) => clean(p.name)).join(', ')}`]);
+        return this.setupDone();
+      }
+      this.print([
+        '         nobody else yet. That is normal if you are the first one here:',
+        '         anyone who opens LanHub on this network shows up by itself.',
+        '',
+        '         If your network blocks that, type a colleague\'s IP address now',
+        '         (on their computer, ipconfig shows it). Enter skips this.',
+      ]);
+      this.askForIp(() => this.setupDone());
+    }, 6000);
+  }
+
+  /** Ask for an IP address and add that person; on a mistake, ask again. */
+  private askForIp(done: () => unknown) {
+    this.ask = {
+      label: 'ip',
+      placeholder: "a colleague's IP, like 192.168.1.20, or Enter to skip",
+      handle: async (ip) => {
+        this.print([`         looking for ${clean(ip)}...`]);
+        try {
+          const c = await this.chat.addByAddress(ip);
+          this.print([`         ${clean(c.name)} is here. You can chat and send files to them now.`]);
+          return done();
+        } catch (e) {
+          this.print([`         ${clean((e as Error).message)}`, '         try another address, or press Enter to skip.']);
+          this.askForIp(done);
+          this.redraw();
+        }
+      },
+      onEmpty: done,
+    };
+    this.redraw();
+  }
+
+  private setupDone() {
+    this.chat.finishSetup();
+    this.print([
+      '',
+      '  Ready. Type /help to see everything.',
+      '  /chat talk  ·  /send a file or folder  ·  /game play  ·  /media music  ·  /settings your name and PIN',
+      '',
+    ]);
+    this.redraw();
   }
 
   private lineOf(m: Msg, tag = ''): string[] {
@@ -537,7 +642,10 @@ export class TermCore {
       const a = this.ask;
       this.ask = undefined;
       this.print([`(${a.label}) ${this.hooks.cwdPath()}>${a.secret ? '*'.repeat([...text].length) : text}`]);
-      if (!t && !a.secret) return this.print(['  cancelled']);
+      if (!t && !a.secret) {
+        if (a.onEmpty) return void this.run(a.onEmpty);
+        return this.print(['  cancelled']);
+      }
       return void this.run(() => a.handle(a.secret ? text : t));
     }
     if (!t) {
@@ -684,10 +792,9 @@ export class TermCore {
       case 'react':
         return this.messageCommand(word, arg);
       case 'send':
-        if (!this.key) return this.print(['  open a chat first: /chat']);
         if (!arg) {
-          this.ask = { label: 'send', placeholder: 'type or drag a file here, then Enter', handle: (p) => this.sendFile(p) };
-          return this.print(['  which file? (Esc cancels)']);
+          this.ask = { label: 'send', placeholder: 'type or drag a file or folder here, then Enter', handle: (p) => this.sendFile(p) };
+          return this.print(['  which file or folder? (Esc cancels)']);
         }
         return this.sendFile(arg);
       case 'files':
@@ -809,8 +916,8 @@ export class TermCore {
   private help(arg: string) {
     const list = this.commands();
     const section = (['chat', 'media', 'rooms', 'games', 'share', 'you'] as Section[]).find((s) => s.startsWith(arg.toLowerCase()) && arg);
-    if (arg.toLowerCase() === 'all') return this.print(this.commandList(list));
-    if (section) return this.print(this.commandList(list.filter((c) => c[3] === section)));
+    if (arg.toLowerCase() === 'all') return this.print([...this.commandList(list), ...(NOTES.chat ?? [])]);
+    if (section) return this.print([...this.commandList(list.filter((c) => c[3] === section)), ...(NOTES[section] ?? [])]);
     const names = (s: Section) => list.filter((c) => c[3] === s).map((c) => c[0]).join('  ');
     return this.print([
       '  LanHub: type a command, or just a number when a list is showing.',
@@ -820,7 +927,7 @@ export class TermCore {
       `  games    ${names('games')}`,
       ...(this.hooks.sharing ? [`  screen   ${names('share')}`] : []),
       `  you      ${names('you')}`,
-      '  more:    /help chat  ·  /help media  ·  /help rooms  ·  /help games  ·  /help all',
+      `  more:    ${['chat', 'media', ...(this.hooks.stream ? ['rooms'] : []), 'games', ...(this.hooks.sharing ? ['share'] : []), 'you'].map((s) => '/help ' + s).join('  ·  ')}  ·  /help all`,
       `  keys:    Tab completes  ·  ↑ ↓ earlier lines  ·  Esc cancels or hides everything${this.hooks.exit ? '  ·  Ctrl+C twice closes' : ''}`,
     ]);
   }
@@ -942,12 +1049,64 @@ export class TermCore {
     this.showMenu([], { items: REACTIONS.map((e) => ({ label: e, run: () => react(e) })), placeholder: 'which reaction? type its number' });
   }
 
+  /**
+   * /send: into the open chat when there is one and this is a single file within 25 MB (where it
+   * waits until someone saves it). Otherwise — no chat open, a folder, or something bigger — it
+   * asks which devices to send to and goes straight to them.
+   */
   private async sendFile(p: string) {
-    if (!this.key) return this.print(['  open a chat first: /chat']);
     const file = p.trim().replace(/^['"]|['"]$/g, '');
-    const sent = await this.chat.sendFile(this.key, file);
-    this.printed.add(sent.mid);
-    this.print([`  sent ${clean(sent.file?.name ?? path.basename(file))}`]);
+    if (!file) return this.print(['  which file or folder? /send <path>']);
+    let look: Awaited<ReturnType<typeof ChatNode.look>>;
+    try {
+      look = await ChatNode.look(file);
+    } catch (e) {
+      const why = (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'there is nothing at that path' : (e as Error).message;
+      return this.print([`  ${clean(why)}`]);
+    }
+    if (this.key && !look.folder && look.bytes <= MAX_FILE) {
+      const sent = await this.chat.sendFile(this.key, file);
+      this.printed.add(sent.mid);
+      return this.print([`  sent ${clean(sent.file?.name ?? path.basename(file))} to this chat  ·  /send with no chat open goes straight to a device`]);
+    }
+    return this.dropPick(file, look);
+  }
+
+  /** /send straight to devices: pick who, then push it to each of them. */
+  private dropPick(file: string, look: Awaited<ReturnType<typeof ChatNode.look>>) {
+    const online = this.chat.contacts().filter((c) => c.online);
+    const what = `${clean(look.name)}${look.folder ? ` (${look.files.length} ${look.files.length === 1 ? 'file' : 'files'})` : ''}  ·  ${size(look.bytes)}`;
+    if (!online.length) {
+      this.print([
+        `  ${what}`,
+        '  nobody is online to send it to. They need LanHub open on the same network.',
+        "  If your network blocks finding people, type their IP address (ipconfig on their",
+        '  computer shows it). Enter skips.',
+      ]);
+      // Adding them here is enough: both computers remember each other from then on.
+      return this.askForIp(() => this.print([`  /send ${clean(file)} again when they are online`]));
+    }
+    return this.showMenu([`  send ${what} to whom?`], {
+      items: [...online.map((c) => ({ label: clean(c.name), run: () => undefined })), { label: 'Everyone online', run: () => undefined }],
+      placeholder: 'type numbers, like 1 3',
+      multi: (nums) => this.dropTo(file, look, nums.includes(online.length + 1) ? online.map((c) => c.id) : nums.map((n) => online[n - 1].id)),
+    });
+  }
+
+  /** Send it to each device in turn, saying how it went for each. */
+  private async dropTo(file: string, look: Awaited<ReturnType<typeof ChatNode.look>>, ids: string[]) {
+    const who = [...new Set(ids)].filter(Boolean);
+    if (!who.length) return this.print(['  pick at least one device']);
+    this.print([`  sending ${clean(look.name)} (${size(look.bytes)}) to ${who.map((id) => clean(this.chat.nameOf(id))).join(', ')}...`]);
+    for (const id of who) {
+      const name = clean(this.chat.nameOf(id));
+      try {
+        await this.chat.dropTo(id, file);
+        this.print([`  ${name}: saved in their LanHub folder`]);
+      } catch (e) {
+        this.print([`  ${name}: ${clean((e as Error).message)}`]);
+      }
+    }
   }
 
   private filesCommand(arg: string) {

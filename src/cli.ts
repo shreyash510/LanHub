@@ -7,7 +7,7 @@ import { execFile, spawn } from 'child_process';
 import { ensureElectron } from './electronRuntime';
 import { FileState } from './fileState';
 import { createMediaCore } from './media/core';
-import { ChatNode, cleanName, DEFAULT_PORT } from './node';
+import { ChatNode, cleanName, DEFAULT_PORT, humanSize } from './node';
 import { PIN_KEY, PinLock, SecretStore } from './pinLock';
 import { Streaming } from './stream';
 import { CliSharing } from './cliSharing';
@@ -412,6 +412,13 @@ async function standalone(dataDir: string, port: number, opts: { quiet?: boolean
     }, 60);
   };
   chat.on('changed', update);
+  // Someone sent a file or folder straight here: say what it was and where it landed.
+  chat.on('drop', (from, name, dir, files, bytes) => {
+    const what = files > 1 ? `${name} (${files} files, ${humanSize(bytes)})` : `${name} (${humanSize(bytes)})`;
+    const line = `${chat.nameOf(from)} sent ${what}  ·  saved in ${dir}`;
+    core?.notice(line);
+    host?.notice(line);
+  });
   const mentionedUpdates = new Set<string>();
   chat.on('changed', () => {
     const offer = chat.setupUpdateOffers()[0];
