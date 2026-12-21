@@ -81,7 +81,7 @@ const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const GAME_NAME: Record<GameId, string> = { chess: 'Chess', ttt: 'Tic-tac-toe', ludo: 'Ludo', snake: 'Snake' };
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
-type Section = 'chat' | 'media' | 'rooms' | 'games' | 'share' | 'you';
+type Section = 'chat' | 'files' | 'media' | 'rooms' | 'games' | 'share' | 'you';
 /** The commands that show in suggestions and /help: name, what goes after it, what it does, section. */
 const COMMANDS: readonly [string, string, string, Section][] = [
   ['/chat', '[number|name]', 'your chats: pick one and talk', 'chat'],
@@ -89,8 +89,8 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/edit', '[number]', 'change one of your messages', 'chat'],
   ['/del', '[number]', 'delete one of your messages', 'chat'],
   ['/react', '[number]', 'react to a message', 'chat'],
-  ['/send', '[path]', 'send a file, picture or whole folder', 'chat'],
-  ['/files', '', 'files waiting in this chat (pick one to save it)', 'chat'],
+  ['/send', '[path]', 'send a file, picture or whole folder', 'files'],
+  ['/files', '', 'files waiting in this chat (pick one to save it)', 'files'],
   ['/group', '', 'new group, add or remove people, leave', 'chat'],
   ['/media', '[words]', 'music: your list, or search YouTube', 'media'],
   ['/pause', '', 'pause the music', 'media'],
@@ -121,12 +121,12 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/notes', '', 'move the chat to a notes.txt tab', 'you'],
   ['/show', '', 'back to the normal chat panel', 'you'],
   ['/cls', '', 'clear the screen', 'you'],
-  ['/help', '[chat|media|rooms|games|share|you]', 'what you can type', 'you'],
+  ['/help', '[chat|files|media|rooms|games|share|you]', 'what you can type', 'you'],
   ['/exit', '', 'close LanHub', 'you'],
 ];
 /** Extra lines under `/help <section>`, for what one line per command cannot say. */
 const NOTES: Partial<Record<Section, string[]>> = {
-  chat: [
+  files: [
     '',
     '  /send takes one of two ways, and says which it took:',
     '    into this chat      one file up to 25 MB, with a chat open. It waits here until',
@@ -915,19 +915,20 @@ export class TermCore {
 
   private help(arg: string) {
     const list = this.commands();
-    const section = (['chat', 'media', 'rooms', 'games', 'share', 'you'] as Section[]).find((s) => s.startsWith(arg.toLowerCase()) && arg);
-    if (arg.toLowerCase() === 'all') return this.print([...this.commandList(list), ...(NOTES.chat ?? [])]);
+    const section = (['chat', 'files', 'media', 'rooms', 'games', 'share', 'you'] as Section[]).find((s) => s.startsWith(arg.toLowerCase()) && arg);
+    if (arg.toLowerCase() === 'all') return this.print([...this.commandList(list), ...(NOTES.files ?? [])]);
     if (section) return this.print([...this.commandList(list.filter((c) => c[3] === section)), ...(NOTES[section] ?? [])]);
     const names = (s: Section) => list.filter((c) => c[3] === s).map((c) => c[0]).join('  ');
     return this.print([
       '  LanHub: type a command, or just a number when a list is showing.',
       `  chat     ${names('chat')}`,
+      `  files    ${names('files')}`,
       `  music    ${names('media')}`,
       ...(this.hooks.stream ? [`  rooms    ${names('rooms')}`] : []),
       `  games    ${names('games')}`,
       ...(this.hooks.sharing ? [`  screen   ${names('share')}`] : []),
       `  you      ${names('you')}`,
-      `  more:    ${['chat', 'media', ...(this.hooks.stream ? ['rooms'] : []), 'games', ...(this.hooks.sharing ? ['share'] : []), 'you'].map((s) => '/help ' + s).join('  ·  ')}  ·  /help all`,
+      `  more:    ${['chat', 'files', 'media', ...(this.hooks.stream ? ['rooms'] : []), 'games', ...(this.hooks.sharing ? ['share'] : []), 'you'].map((s) => '/help ' + s).join('  ·  ')}  ·  /help all`,
       `  keys:    Tab completes  ·  ↑ ↓ earlier lines  ·  Esc cancels or hides everything${this.hooks.exit ? '  ·  Ctrl+C twice closes' : ''}`,
     ]);
   }

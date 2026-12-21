@@ -25,10 +25,11 @@ export function installLanhub(context: vscode.ExtensionContext, dataDir: string,
       'rem LanHub: the chat in this cmd window. Written by the LanHub extension; changes are overwritten.',
       'setlocal',
       'set ELECTRON_RUN_AS_NODE=1',
-      `${q(process.execPath)} ${q(cli)} --data ${q(dataDir)} --port ${port} %*`,
+      // All on one line, ending with exit /b: cmd reads a .cmd file line by line while it runs, so if
+      // LanHub writes this file again (an update) while a window still runs it, cmd must not read on
+      // from the new file (it would run half a line, like "'port' is not recognized").
       // An error: keep the message on the screen (when opened with a double-click the window would close).
-      'if errorlevel 1 pause',
-      'endlocal',
+      `${q(process.execPath)} ${q(cli)} --data ${q(dataDir)} --port ${port} %* & (if errorlevel 1 pause) & endlocal & exit /b`,
     ].join('\r\n') + '\r\n';
   const file = path.join(dir, 'lanhub.cmd');
   try {

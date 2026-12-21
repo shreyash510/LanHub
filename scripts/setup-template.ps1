@@ -169,7 +169,7 @@ function Write-Commands {
   $electron = Join-Path $ElectronDir 'electron.exe'
   $cli = Join-Path $VersionDir 'out\cli.js'
   $data = $DataDir
-  $v = "@echo off`r`nrem LANCHESS_STANDALONE_VERSION=$Version`r`nsetlocal`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %*`r`nif errorlevel 1 pause`r`nendlocal`r`n"
+  $v = "@echo off`r`nrem LANCHESS_STANDALONE_VERSION=$Version`r`nsetlocal`r`nset ELECTRON_RUN_AS_NODE=1`r`n`"$electron`" `"$cli`" --data `"$data`" --port 47800 %* & (if errorlevel 1 pause) & endlocal & exit /b`r`n"
   [IO.File]::WriteAllText((Join-Path $BinDir 'lanhub.cmd'), $v, [Text.Encoding]::ASCII)
   # vschat: the old name of the command, so people used to it can still type it.
   $l = "@echo off`r`ncall `"%~dp0lanhub.cmd`" %*`r`n"
