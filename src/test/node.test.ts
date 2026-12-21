@@ -232,6 +232,52 @@ test('/send straight to a device: a whole folder, with the folders inside it', a
   assert.ok(fs.existsSync(path.join(b.dropDir, 'work (2)', 'read me.txt')));
 });
 
+test('/folder: list and delete another device\'s LanHub folder, only that folder', async () => {
+  const a = await makeNode('Asha');
+  const b = await makeNode('Bob');
+  await a.n.addByAddress('127.0.0.1', b.n.port);
+
+  // An empty (not-yet-made) folder lists as nothing.
+  assert.deepEqual(await a.n.listDrop(b.n.me.id), []);
+
+  // Send Bob a file and a folder, then look at his LanHub folder from Asha's computer.
+  const file = path.join(tmp, 'plan.txt');
+  fs.writeFileSync(file, randomBytes(2048));
+  const folder = path.join(tmp, 'photos');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'a.jpg'), randomBytes(1000));
+  fs.writeFileSync(path.join(folder, 'b.jpg'), randomBytes(1000));
+  await a.n.dropTo(b.n.me.id, file);
+  await a.n.dropTo(b.n.me.id, folder);
+  await until(() => b.drops.length === 2, 'bob got both');
+
+  const list = await a.n.listDrop(b.n.me.id);
+  assert.deepEqual(
+    list.map((it) => ({ name: it.name, dir: it.dir })).sort((x, y) => x.name.localeCompare(y.name)),
+    [{ name: 'photos', dir: true }, { name: 'plan.txt', dir: false }]
+  );
+  assert.equal(list.find((it) => it.name === 'plan.txt')!.size, 2048);
+
+  // Delete the file from Asha's side: it is gone on Bob's computer.
+  await a.n.deleteDrop(b.n.me.id, 'plan.txt');
+  assert.equal(fs.existsSync(path.join(b.dropDir, 'plan.txt')), false);
+  assert.equal(fs.existsSync(path.join(b.dropDir, 'photos', 'a.jpg')), true);
+  assert.deepEqual((await a.n.listDrop(b.n.me.id)).map((it) => it.name), ['photos']);
+
+  // Deleting a folder takes everything in it.
+  await a.n.deleteDrop(b.n.me.id, 'photos');
+  assert.deepEqual(await a.n.listDrop(b.n.me.id), []);
+
+  // A name can never climb out of the LanHub folder: a file next to it is left untouched,
+  // whether the climb-out is refused or just neutralised to a harmless name inside the folder.
+  const outside = path.join(b.dir, 'secret.txt');
+  fs.writeFileSync(outside, 'keep me');
+  await a.n.deleteDrop(b.n.me.id, '..\\secret.txt').catch(() => undefined);
+  await a.n.deleteDrop(b.n.me.id, '../secret.txt').catch(() => undefined);
+  await a.n.deleteDrop(b.n.me.id, 'secret.txt').catch(() => undefined);
+  assert.equal(fs.existsSync(outside), true, 'a file outside the LanHub folder is never touched');
+});
+
 test('/send straight to a device: what it refuses, and when the other side is gone', async () => {
   const a = await makeNode('Asha');
   const b = await makeNode('Bob');

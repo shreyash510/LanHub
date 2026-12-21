@@ -1,7 +1,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import type { MediaText } from './media/core';
-import { ChatNode, FileRef, humanSize, MAX_FILE, Msg } from './node';
+import { ChatNode, DropItem, FileRef, humanSize, MAX_FILE, Msg } from './node';
 import type { GameId, RoomView, ZoneAction } from './zone';
 import type { StreamControl, StreamState } from './stream';
 
@@ -66,6 +66,17 @@ const fit = (s: string, n: number) => {
   return out + '…' + ' '.repeat(Math.max(0, n - 1 - used));
 };
 const short = (s: string, n: number) => (width(s) > n ? fit(s, n).trimEnd() : s);
+/** "just now", "5 min ago", "3 hours ago", "2 days ago" from a time in ms. */
+const ago = (ms: number) => {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} ${h === 1 ? 'hour' : 'hours'} ago`;
+  const d = Math.round(h / 24);
+  return `${d} ${d === 1 ? 'day' : 'days'} ago`;
+};
 const clock = (sec?: number) => {
   const s = Math.max(0, Math.floor(sec ?? 0));
   const h = Math.floor(s / 3600);
@@ -91,6 +102,7 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/react', '[number]', 'react to a message', 'chat'],
   ['/send', '[path]', 'send a file, picture or whole folder', 'files'],
   ['/files', '', 'files waiting in this chat (pick one to save it)', 'files'],
+  ['/folder', '[name]', "see a person's LanHub folder and delete things in it", 'files'],
   ['/group', '', 'new group, add or remove people, leave', 'chat'],
   ['/media', '[words]', 'music: your list, or search YouTube', 'media'],
   ['/pause', '', 'pause the music', 'media'],
@@ -135,6 +147,11 @@ const NOTES: Partial<Record<Section, string[]>> = {
     '                        online, numbered: pick them like 1 3 and it goes to each',
     '                        computer, into their Documents\\LanHub folder, right away.',
     '  Up to 2 GB and 500 files. Both sides need LanHub 0.25.0 or newer, and to be online.',
+    '',
+    '  /folder [name]      see a person\'s LanHub folder from your computer: the list of',
+    '                      files and folders in it. Type a number to delete that item on',
+    '                      their computer (it asks you to type yes first). Only that one',
+    '                      folder is ever touched. Both sides need LanHub 0.26.0 or newer.',
   ],
 };
 
@@ -799,6 +816,8 @@ export class TermCore {
         return this.sendFile(arg);
       case 'files':
         return this.filesCommand(arg);
+      case 'folder':
+        return this.folderCommand(arg);
       case 'again':
         return this.gameCommand('again');
       case 'game':
@@ -1123,6 +1142,60 @@ export class TermCore {
       return m ? get(m) : this.print([`  no file ${arg}. /files shows the list`]);
     }
     this.showMenu([], { items: list.map((m) => ({ label: `${fit(clean(m.file!.name), 40)} ${size(m.file!.size)}  from ${m.from === this.chat.me.id ? 'you' : clean(m.fromName)}`, run: () => get(m) })), placeholder: 'type a number to save that file' });
+  }
+
+  /**
+   * /folder: see another person's LanHub folder (the files you sent them with /send) and delete
+   * things in it, from your own computer. Only that one folder, and only people who are online.
+   */
+  private folderCommand(arg: string): unknown {
+    const online = this.chat.contacts().filter((c) => c.online);
+    const match = (q: string) =>
+      online.find((c) => c.name.toLowerCase() === q.toLowerCase()) ?? online.find((c) => c.name.toLowerCase().startsWith(q.toLowerCase()));
+    // Whose folder: a name typed after /folder, else the open one-to-one chat, else pick from the list.
+    const byName = arg ? match(arg) : undefined;
+    const current = !arg && this.key && !this.key.startsWith('g:') ? online.find((c) => c.id === this.key) : undefined;
+    const who = byName ?? current;
+    if (arg && !byName) return this.print([`  nobody online called "${clean(arg)}"  ·  /folder shows who is online`]);
+    if (who) return this.openFolder(who.id, clean(who.name));
+    if (!online.length) return this.print(['  nobody is online. People show up when they open LanHub.']);
+    return this.showMenu(['  whose LanHub folder do you want to see?'], {
+      items: online.map((c) => ({ label: clean(c.name), run: () => this.openFolder(c.id, clean(c.name)) })),
+      placeholder: 'type a number',
+    });
+  }
+
+  private async openFolder(id: string, name: string): Promise<unknown> {
+    this.print([`  reading ${name}'s LanHub folder...`]);
+    let items: DropItem[];
+    try {
+      items = await this.chat.listDrop(id);
+    } catch (e) {
+      return this.print([`  ${clean((e as Error).message)}`]);
+    }
+    if (!items.length) return this.print([`  ${name}'s LanHub folder is empty`]);
+    const line = (it: DropItem) => `${fit(clean(it.name) + (it.dir ? '\\' : ''), 42)} ${fit(it.dir ? 'folder' : size(it.size), 9)} ${ago(it.mtime)}`;
+    return this.showMenu([`  ${name}'s LanHub folder — ${items.length} ${items.length === 1 ? 'item' : 'items'}:`], {
+      items: items.map((it) => ({ label: line(it), run: () => this.askDeleteDrop(id, name, it) })),
+      placeholder: 'type a number to delete that item  ·  Enter closes',
+    });
+  }
+
+  private askDeleteDrop(id: string, name: string, it: DropItem): void {
+    this.ask = {
+      label: 'delete',
+      placeholder: `delete "${short(clean(it.name), 24)}" from ${name}'s computer? type yes`,
+      handle: async (answer) => {
+        if (answer.trim().toLowerCase() !== 'yes') return this.print(['  left it there']);
+        try {
+          await this.chat.deleteDrop(id, it.name);
+          this.print([`  deleted ${clean(it.name)} from ${name}'s LanHub folder`]);
+        } catch (e) {
+          this.print([`  ${clean((e as Error).message)}`]);
+        }
+      },
+    };
+    this.redraw();
   }
 
   private groupCommand(arg: string): unknown {

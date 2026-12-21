@@ -197,6 +197,17 @@ type Item = { iid: string } & (
   | { k: 'seen'; to: string; upTo: number }
 );
 
+/** One thing in another person's LanHub folder, as seen from your computer. */
+export interface DropItem {
+  name: string;
+  /** A folder, not a file. */
+  dir: boolean;
+  /** Size in bytes (0 for a folder). */
+  size: number;
+  /** When it last changed, as ms since 1970. */
+  mtime: number;
+}
+
 type Wire =
   | { t: 'hello'; p: string; id: string; name: string; port: number; v?: string; u?: string; us?: string }
   | { t: 'uget'; req: string }
@@ -219,6 +230,15 @@ type Wire =
   | { t: 'dchunk'; req: string; i: number; data: string }
   | { t: 'ddone'; req: string }
   | { t: 'derr'; req: string; reason: string }
+  /**
+   * Managing the other side's LanHub folder (list and delete), only that one folder.
+   * Older versions do not know these and never answer, so the asker gives up after a wait.
+   */
+  | { t: 'dls'; req: string }
+  | { t: 'dlsres'; req: string; items: DropItem[] }
+  | { t: 'drm'; req: string; name: string }
+  | { t: 'drmok'; req: string }
+  | { t: 'daerr'; req: string; reason: string }
   // Zone (older versions ignore these)
   | { t: 'zroom'; room: RoomInfo | null }
   | { t: 'zview'; room: RoomView | null }
@@ -589,6 +609,8 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   private dropping = new Map<string, Dropping>();
   /** My own /send transfers, waiting for the other side to say it is ready. */
   private sending = new Map<string, { conn: Conn; ok: () => void; fail: (e: Error) => void }>();
+  /** My own "list" / "delete" asks about another person's LanHub folder, waiting for their answer. */
+  private asking = new Map<string, { conn: Conn; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private saveTimer?: NodeJS.Timeout;
   private lastOnline = '';
   private running = false;
@@ -722,6 +744,11 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     for (const req of [...this.dropping.keys()]) this.dropFailed(req);
     for (const s of this.sending.values()) s.fail(new Error('Closed.'));
     this.sending.clear();
+    for (const a of this.asking.values()) {
+      clearTimeout(a.timer);
+      a.reject(new Error('Closed.'));
+    }
+    this.asking.clear();
     this.server?.close();
     this.server = undefined;
     const udp = this.udp;
@@ -877,6 +904,12 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         if (s.conn !== conn) continue;
         this.sending.delete(req);
         s.fail(new Error('Connection lost.'));
+      }
+      for (const [req, a] of this.asking) {
+        if (a.conn !== conn) continue;
+        clearTimeout(a.timer);
+        this.asking.delete(req);
+        a.reject(new Error(`${this.nameOf(conn.id ?? '')} went offline.`));
       }
       if (conn.id && this.conns.get(conn.id) === conn) {
         this.conns.delete(conn.id);
@@ -1059,6 +1092,21 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         this.dropFailed(req);
         break;
       }
+      case 'dls':
+        this.onListDrop(conn, String(msg.req).slice(0, 40));
+        break;
+      case 'dlsres':
+        this.settleAsk(String(msg.req), Array.isArray(msg.items) ? msg.items.slice(0, MAX_DROP_FILES) : []);
+        break;
+      case 'drm':
+        this.onDeleteDrop(conn, String(msg.req).slice(0, 40), msg.name);
+        break;
+      case 'drmok':
+        this.settleAsk(String(msg.req), undefined);
+        break;
+      case 'daerr':
+        this.failAsk(String(msg.req), `${this.nameOf(peer)}: ${cleanText(msg.reason) || 'It did not work.'}`);
+        break;
     }
   }
 
@@ -1885,6 +1933,97 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     // Leave nothing half-written behind: the whole folder, or the one file.
     const half = d.rename ? path.join(d.dir, d.rename) : d.dir;
     if (half !== this.dropDir) fs.promises.rm(half, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  // ── Manage another person's LanHub folder (list and delete), only that one folder ──
+
+  /** See the top-level files and folders in another person's LanHub folder. */
+  async listDrop(peer: string): Promise<DropItem[]> {
+    const conn = await this.connection(peer);
+    return this.request<DropItem[]>(peer, conn, (req) => ({ t: 'dls', req }));
+  }
+
+  /** Delete one top-level file or folder in another person's LanHub folder, by its name. */
+  async deleteDrop(peer: string, name: string): Promise<void> {
+    const safe = cleanFileName(name);
+    if (!safe) throw new Error('That name is not valid.');
+    const conn = await this.connection(peer);
+    await this.request<void>(peer, conn, (req) => ({ t: 'drm', req, name: safe }));
+  }
+
+  /** Send one request and wait for its one answer. Times out if the other side never replies. */
+  private request<T>(peer: string, conn: Conn, make: (req: string) => Wire): Promise<T> {
+    const req = newId();
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.asking.delete(req);
+        reject(new Error(`${this.nameOf(peer)} did not answer. Their LanHub may be older than 0.26.0.`));
+      }, timing.connectTimeoutMs);
+      this.asking.set(req, { conn, resolve: resolve as (v: unknown) => void, reject, timer });
+      write(conn.socket, make(req));
+    });
+  }
+
+  private settleAsk(req: string, value: unknown) {
+    const a = this.asking.get(String(req));
+    if (!a) return;
+    clearTimeout(a.timer);
+    this.asking.delete(String(req));
+    a.resolve(value);
+  }
+
+  private failAsk(req: string, reason: string) {
+    const a = this.asking.get(String(req));
+    if (!a) return;
+    clearTimeout(a.timer);
+    this.asking.delete(String(req));
+    a.reject(new Error(reason));
+  }
+
+  /** Someone asks for the list of my LanHub folder: read it (top level only) and send it back. */
+  private onListDrop(conn: Conn, req: string) {
+    this.readDropDir().then(
+      (items) => write(conn.socket, { t: 'dlsres', req, items }),
+      () => write(conn.socket, { t: 'daerr', req, reason: 'Could not read the folder.' })
+    );
+  }
+
+  private async readDropDir(): Promise<DropItem[]> {
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(this.dropDir, { withFileTypes: true });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; // folder not made yet: it is empty
+      throw e;
+    }
+    const items: DropItem[] = [];
+    for (const e of entries) {
+      try {
+        const st = await fs.promises.stat(path.join(this.dropDir, e.name));
+        items.push({ name: e.name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: Math.round(st.mtimeMs) });
+      } catch {
+        // gone or unreadable while listing: leave it out
+      }
+    }
+    items.sort((a, b) => b.mtime - a.mtime);
+    return items.slice(0, MAX_DROP_FILES);
+  }
+
+  /** Someone asks to delete one thing in my LanHub folder: only a top-level name, nowhere else. */
+  private onDeleteDrop(conn: Conn, req: string, rawName: unknown) {
+    const name = cleanFileName(rawName);
+    const target = path.resolve(this.dropDir, name);
+    // cleanFileName already drops any folder parts; this makes doubly sure it stays in the folder.
+    if (!name || path.dirname(target) !== path.resolve(this.dropDir)) {
+      return write(conn.socket, { t: 'daerr', req, reason: 'That is not in the LanHub folder.' });
+    }
+    fs.promises.rm(target, { recursive: true, force: true }).then(
+      () => {
+        write(conn.socket, { t: 'drmok', req });
+        this.changed();
+      },
+      () => write(conn.socket, { t: 'daerr', req, reason: 'Could not delete it.' })
+    );
   }
 
   // ── Updates from a colleague ──
