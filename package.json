@@ -2,7 +2,7 @@
   "name": "vscode-chess",
   "displayName": "LanHub",
   "description": "Your office on the local network: chat and groups, games, media, screen sharing, sending files and folders to any device, and more. Inside VS Code or any cmd window (lanhub). No server, no sign-up.",
-  "version": "0.27.0",
+  "version": "0.27.1",
   "publisher": "turbosoft",
   "license": "UNLICENSED",
   "engines": {

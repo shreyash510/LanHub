@@ -16,6 +16,8 @@ interface Menu {
   items: { label: string; run: () => unknown }[];
   /** Dimmed text on the empty line while the list is showing. */
   placeholder: string;
+  /** What the prompt says in front while this list shows (default "pick"), e.g. "files". */
+  label?: string;
   /** Pick by text (a name) instead of a number. */
   byText?: (text: string) => (() => unknown) | undefined;
   /** Several numbers at once ("1 3 4"), for picking people. */
@@ -291,7 +293,7 @@ export class TermCore {
   /** What the prompt says in front, like a Python "(venv)": the chat's name, (media), (pick), (chess)... */
   private label(): string {
     if (this.ask) return this.ask.label;
-    if (this.menu) return 'pick';
+    if (this.menu) return this.menu.label ?? 'pick';
     if (this.mode === 'yt') return 'media';
     if (this.mode === 'game') return GAME_NAME[this.chat.zoneState().room?.game ?? 'chess'].toLowerCase();
     const title = this.key ? this.chat.summary(this.key)?.title : undefined;
@@ -813,7 +815,7 @@ export class TermCore {
         return this.messageCommand(word, arg);
       case 'send':
         if (!arg) {
-          this.ask = { label: 'send', placeholder: 'type or drag a file or folder here, then Enter', handle: (p) => this.sendFile(p) };
+          this.ask = { label: 'files', placeholder: 'type or drag a file or folder here, then Enter', handle: (p) => this.sendFile(p) };
           return this.print(['  which file or folder? (Esc cancels)']);
         }
         return this.sendFile(arg);
@@ -1112,6 +1114,7 @@ export class TermCore {
       return this.askForIp(() => this.print([`  /send ${clean(file)} again when they are online`]));
     }
     return this.showMenu([`  send ${what} to whom?`], {
+      label: 'files',
       items: [...online.map((c) => ({ label: clean(c.name), run: () => undefined })), { label: 'Everyone online', run: () => undefined }],
       placeholder: 'type numbers, like 1 3',
       multi: (nums) => this.dropTo(file, look, nums.includes(online.length + 1) ? online.map((c) => c.id) : nums.map((n) => online[n - 1].id)),
@@ -1146,7 +1149,7 @@ export class TermCore {
       const m = list[Number(arg) - 1];
       return m ? get(m) : this.print([`  no file ${arg}. /files shows the list`]);
     }
-    this.showMenu([], { items: list.map((m) => ({ label: `${fit(clean(m.file!.name), 40)} ${size(m.file!.size)}  from ${m.from === this.chat.me.id ? 'you' : clean(m.fromName)}`, run: () => get(m) })), placeholder: 'type a number to save that file' });
+    this.showMenu([], { label: 'files', items: list.map((m) => ({ label: `${fit(clean(m.file!.name), 40)} ${size(m.file!.size)}  from ${m.from === this.chat.me.id ? 'you' : clean(m.fromName)}`, run: () => get(m) })), placeholder: 'type a number to save that file' });
   }
 
   /**
@@ -1174,6 +1177,7 @@ export class TermCore {
     if (who) return then(who.id, clean(who.name));
     if (!online.length) return this.print(['  nobody is online. People show up when they open LanHub.']);
     return this.showMenu(['  whose LanHub folder?'], {
+      label: 'files',
       items: online.map((c) => ({ label: clean(c.name), run: () => then(c.id, clean(c.name)) })),
       placeholder: 'type a number',
     });
@@ -1191,6 +1195,7 @@ export class TermCore {
     const line = (it: DropItem) => `${fit(clean(it.name) + (it.dir ? '\\' : ''), 42)} ${fit(it.dir ? 'folder' : size(it.size), 9)} ${ago(it.mtime)}`;
     const hint = mode === 'open' ? 'type a number to open it on their computer  ·  Enter closes' : 'type a number to delete that item  ·  Enter closes';
     return this.showMenu([`  ${name}'s LanHub folder — ${items.length} ${items.length === 1 ? 'item' : 'items'}:`], {
+      label: 'files',
       items: items.map((it) => ({
         label: line(it),
         run: () => (mode === 'open' ? this.openDropItem(id, name, it) : this.askDeleteDrop(id, name, it)),
@@ -1210,7 +1215,7 @@ export class TermCore {
 
   private askDeleteDrop(id: string, name: string, it: DropItem): void {
     this.ask = {
-      label: 'delete',
+      label: 'files',
       placeholder: `delete "${short(clean(it.name), 24)}" from ${name}'s computer? type yes`,
       handle: async (answer) => {
         if (answer.trim().toLowerCase() !== 'yes') return this.print(['  left it there']);
