@@ -133,7 +133,7 @@ const NOTES: Partial<Record<Section, string[]>> = {
     '                        someone saves it with /files, so people offline still get it.',
     '    straight to them    a folder, anything bigger, or no chat open. It lists who is',
     '                        online, numbered: pick them like 1 3 and it goes to each',
-    '                        computer, into their Downloads\\LanHub folder, right away.',
+    '                        computer, into their Documents\\LanHub folder, right away.',
     '  Up to 2 GB and 500 files. Both sides need LanHub 0.25.0 or newer, and to be online.',
   ],
 };

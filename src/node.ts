@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
+import { execFileSync } from 'child_process';
 import { EventEmitter } from 'events';
 import { cleanInfo, cleanView, GameId, isGame, Room, RoomInfo, RoomView, Zone, ZoneAction, ZoneState } from './zone';
 
@@ -318,7 +319,7 @@ export interface NodeOptions {
   version?: string;
   /**
    * Where a file or folder someone sends straight here is saved.
-   * Default: the Downloads folder, in a "LanHub" folder of its own.
+   * Default: the Documents folder, in a "LanHub" folder of its own.
    */
   dropDir?: string;
 }
@@ -381,11 +382,33 @@ export function humanSize(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-/** The Downloads folder, with a LanHub folder of its own inside it. */
+/**
+ * The Documents folder, with a LanHub folder of its own inside it. On Windows the real Documents
+ * folder is asked from Windows, since it is often moved (to OneDrive, for one).
+ */
 function defaultDropDir(): string {
   const home = os.homedir();
-  const downloads = path.join(home, 'Downloads');
-  return path.join(fs.existsSync(downloads) ? downloads : home, 'LanHub');
+  return path.join(documentsDir() ?? home, 'LanHub');
+}
+
+function documentsDir(): string | undefined {
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync(
+        'reg',
+        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders', '/v', 'Personal'],
+        { encoding: 'utf8', windowsHide: true, timeout: 3000 }
+      );
+      const m = /Personal\s+REG_(?:EXPAND_)?SZ\s+(.+)/i.exec(out);
+      // %USERPROFILE%\Documents and the like: fill in the variables.
+      const dir = m?.[1].trim().replace(/%([^%]+)%/g, (all, name: string) => process.env[name] ?? all);
+      if (dir && !dir.includes('%') && fs.existsSync(dir)) return dir;
+    } catch {
+      // no answer from Windows: try the usual place
+    }
+  }
+  const usual = path.join(os.homedir(), 'Documents');
+  return fs.existsSync(usual) ? usual : undefined;
 }
 
 function cleanFile(f: unknown): FileRef | undefined {
@@ -1686,7 +1709,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
 
   /**
    * Send a file or folder straight to one person's computer. It is saved in their LanHub
-   * folder under Downloads; nothing of it is kept here or put in a chat.
+   * folder under Documents; nothing of it is kept here or put in a chat.
    */
   async dropTo(peer: string, srcPath: string, progress?: Progress): Promise<void> {
     const { name, files, bytes } = await ChatNode.look(srcPath);

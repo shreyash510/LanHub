@@ -61,7 +61,7 @@ other from then on. It never asks again.
 | | |
 |---|---|
 | 💬 **Chat** | One-to-one and groups. Ticks (sent, delivered, seen), reply, edit, delete, reactions. Messages to someone offline are delivered when they come back. |
-| 📎 **Files** | Send files and images in a chat (paste with Ctrl+V), or **send a file or whole folder straight to a device** with `/send`: pick who from the list of people online and it lands in their `Downloads\LanHub` folder. |
+| 📎 **Files** | Send files and images in a chat (paste with Ctrl+V), or **send a file or whole folder straight to a device** with `/send`: pick who from the list of people online and it lands in their `Documents\LanHub` folder. |
 | 🎮 **Zone** | Games with colleagues: chess, tic-tac-toe, Ludo and Snake. Make a room, others join or watch. **Nobody around? Play the bot** 🤖. |
 | 🎵 **Media** | YouTube in a small floating window, or **sound only** from the cmd window. Recent and saved videos. |
 | 🎧 **Streaming** | Open a sound room: everyone on the network can listen to what your computer plays. |
@@ -114,7 +114,7 @@ type numbers, like 1 3
   Alex: saved in their LanHub folder
 ```
 
-What arrives is **saved without asking**, in `Downloads\LanHub`: the file under its own name, a folder
+What arrives is **saved without asking**, in `Documents\LanHub` (the real Documents folder, also when it is in OneDrive): the file under its own name, a folder
 in a folder of its own. A name already there is never overwritten — the new one becomes `report (2)`.
 Only names are used, never paths: a sender cannot write anywhere but inside that one folder.
 In VS Code it is the same thing from **right-click a file or folder → Send a File or Folder to a Device**,
