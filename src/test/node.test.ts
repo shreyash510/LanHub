@@ -34,7 +34,8 @@ function until(check: () => boolean, what: string, ms = 4000): Promise<void> {
 
 let dirN = 0;
 async function makeNode(name: string, dir = path.join(tmp, `n${dirN++}`), port = 0) {
-  const n = new ChatNode({ dataDir: dir, name, port, discoveryPort: false, dropDir: path.join(dir, 'drops') });
+  const opened: string[] = [];
+  const n = new ChatNode({ dataDir: dir, name, port, discoveryPort: false, dropDir: path.join(dir, 'drops'), openLocal: async (p) => void opened.push(p) });
   const err = await n.start();
   assert.equal(err, undefined);
   nodes.push(n);
@@ -42,7 +43,7 @@ async function makeNode(name: string, dir = path.join(tmp, `n${dirN++}`), port =
   n.on('message', (key, m, mine) => got.push({ key, m, mine }));
   const drops: { from: string; name: string; dir: string; files: number; bytes: number }[] = [];
   n.on('drop', (from, name, at, files, bytes) => drops.push({ from, name, dir: at, files, bytes }));
-  return { n, got, drops, dir, dropDir: path.join(dir, 'drops') };
+  return { n, got, drops, opened, dir, dropDir: path.join(dir, 'drops') };
 }
 
 const texts = (got: { m: Msg }[], key?: string) =>
@@ -263,6 +264,12 @@ test('/folder: list and delete another device\'s LanHub folder, only that folder
   assert.equal(fs.existsSync(path.join(b.dropDir, 'plan.txt')), false);
   assert.equal(fs.existsSync(path.join(b.dropDir, 'photos', 'a.jpg')), true);
   assert.deepEqual((await a.n.listDrop(b.n.me.id)).map((it) => it.name), ['photos']);
+
+  // Open a file on Bob's computer from Asha's side: it opens there, with Bob's own app.
+  await a.n.openDrop(b.n.me.id, 'photos');
+  assert.deepEqual(b.opened, [path.join(b.dropDir, 'photos')]);
+  // A name that is not there cannot be opened.
+  await assert.rejects(a.n.openDrop(b.n.me.id, 'no-such-file.txt'), /not in the LanHub/);
 
   // Deleting a folder takes everything in it.
   await a.n.deleteDrop(b.n.me.id, 'photos');

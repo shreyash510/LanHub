@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { EventEmitter } from 'events';
 import { cleanInfo, cleanView, GameId, isGame, Room, RoomInfo, RoomView, Zone, ZoneAction, ZoneState } from './zone';
 
@@ -238,6 +238,8 @@ type Wire =
   | { t: 'dlsres'; req: string; items: DropItem[] }
   | { t: 'drm'; req: string; name: string }
   | { t: 'drmok'; req: string }
+  | { t: 'dopen'; req: string; name: string }
+  | { t: 'dopenok'; req: string }
   | { t: 'daerr'; req: string; reason: string }
   // Zone (older versions ignore these)
   | { t: 'zroom'; room: RoomInfo | null }
@@ -342,6 +344,8 @@ export interface NodeOptions {
    * Default: the Documents folder, in a "LanHub" folder of its own.
    */
   dropDir?: string;
+  /** How to open a file in the drop folder on this computer (for /open). Default: its normal app. Tests override it. */
+  openLocal?: (absPath: string) => Promise<void>;
 }
 
 // ───────────────────────────── Helpers ─────────────────────────────
@@ -392,6 +396,18 @@ function freeFolder(parent: string, name: string): string {
     if (!fs.existsSync(dir)) return dir;
   }
   return path.join(parent, `${name} (${Date.now()})`);
+}
+
+/**
+ * Open a file or folder with its normal app on this computer, the same as a double-click.
+ * rundll32 takes the path as one argument, so a space or an odd character in the name cannot
+ * turn into a second command. Windows only (the app runs only on Windows).
+ */
+function openWithDefaultApp(absPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (process.platform !== 'win32') return reject(new Error('Opening from afar only works on Windows.'));
+    execFile('rundll32.exe', ['url.dll,FileProtocolHandler', absPath], { windowsHide: true }, (err) => (err ? reject(err) : resolve()));
+  });
 }
 
 /** A size people can read: 812 B, 44 KB, 1.3 MB, 2.1 GB. */
@@ -611,6 +627,8 @@ export class ChatNode extends EventEmitter<NodeEvents> {
   private sending = new Map<string, { conn: Conn; ok: () => void; fail: (e: Error) => void }>();
   /** My own "list" / "delete" asks about another person's LanHub folder, waiting for their answer. */
   private asking = new Map<string, { conn: Conn; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** Open a file in my drop folder with its normal app (tests swap this out). */
+  private readonly openLocal: (absPath: string) => Promise<void>;
   private saveTimer?: NodeJS.Timeout;
   private lastOnline = '';
   private running = false;
@@ -627,6 +645,7 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     this.storePath = path.join(opts.dataDir, 'store.json');
     this.filesDir = path.join(opts.dataDir, 'files');
     this.dropDir = opts.dropDir ?? defaultDropDir();
+    this.openLocal = opts.openLocal ?? openWithDefaultApp;
     this.wantPort = opts.port ?? DEFAULT_PORT;
     this.discoveryPort = opts.discoveryPort === undefined ? DEFAULT_PORT + 1 : opts.discoveryPort;
     this.store = this.load();
@@ -1102,6 +1121,12 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         this.onDeleteDrop(conn, String(msg.req).slice(0, 40), msg.name);
         break;
       case 'drmok':
+        this.settleAsk(String(msg.req), undefined);
+        break;
+      case 'dopen':
+        this.onOpenDrop(conn, String(msg.req).slice(0, 40), msg.name);
+        break;
+      case 'dopenok':
         this.settleAsk(String(msg.req), undefined);
         break;
       case 'daerr':
@@ -1951,6 +1976,14 @@ export class ChatNode extends EventEmitter<NodeEvents> {
     await this.request<void>(peer, conn, (req) => ({ t: 'drm', req, name: safe }));
   }
 
+  /** Open one top-level file or folder in another person's LanHub folder, on their own computer. */
+  async openDrop(peer: string, name: string): Promise<void> {
+    const safe = cleanFileName(name);
+    if (!safe) throw new Error('That name is not valid.');
+    const conn = await this.connection(peer);
+    await this.request<void>(peer, conn, (req) => ({ t: 'dopen', req, name: safe }));
+  }
+
   /** Send one request and wait for its one answer. Times out if the other side never replies. */
   private request<T>(peer: string, conn: Conn, make: (req: string) => Wire): Promise<T> {
     const req = newId();
@@ -2023,6 +2056,19 @@ export class ChatNode extends EventEmitter<NodeEvents> {
         this.changed();
       },
       () => write(conn.socket, { t: 'daerr', req, reason: 'Could not delete it.' })
+    );
+  }
+
+  /** Someone asks to open one thing in my LanHub folder on my screen: open it with its normal app. */
+  private onOpenDrop(conn: Conn, req: string, rawName: unknown) {
+    const name = cleanFileName(rawName);
+    const target = path.resolve(this.dropDir, name);
+    if (!name || path.dirname(target) !== path.resolve(this.dropDir) || !fs.existsSync(target)) {
+      return write(conn.socket, { t: 'daerr', req, reason: 'That is not in the LanHub folder.' });
+    }
+    this.openLocal(target).then(
+      () => write(conn.socket, { t: 'dopenok', req }),
+      () => write(conn.socket, { t: 'daerr', req, reason: 'Could not open it.' })
     );
   }
 
