@@ -104,8 +104,7 @@ const COMMANDS: readonly [string, string, string, Section][] = [
   ['/react', '[number]', 'react to a message', 'chat'],
   ['/send', '[path]', 'send a file, picture or whole folder', 'files'],
   ['/files', '', 'files waiting in this chat (pick one to save it)', 'files'],
-  ['/folder', '[name]', "see a person's LanHub folder and delete things in it", 'files'],
-  ['/open', '[name]', "open a file in a person's LanHub folder on their computer", 'files'],
+  ['/folder', '[name]', "a person's LanHub folder: o 1 opens an item there, d 1 deletes it", 'files'],
   ['/group', '', 'new group, add or remove people, leave', 'chat'],
   ['/media', '[words]', 'music: your list, or search YouTube', 'media'],
   ['/pause', '', 'pause the music', 'media'],
@@ -152,11 +151,11 @@ const NOTES: Partial<Record<Section, string[]>> = {
     '  Up to 2 GB and 500 files. Both sides need LanHub 0.25.0 or newer, and to be online.',
     '',
     '  /folder [name]      see a person\'s LanHub folder from your computer: the list of',
-    '                      files and folders in it. Type a number to delete that item on',
-    '                      their computer (it asks you to type yes first). Only that one',
-    '                      folder is ever touched. Both sides need LanHub 0.26.0 or newer.',
-    '  /open [name]        the same list, but a number opens that item on THEIR screen,',
-    '                      with its normal app — handy after you /send them a new file.',
+    '                      files and folders in it. Then, in the list:',
+    '                        o 1   open item 1 on THEIR screen (its normal app) — handy',
+    '                              right after you /send them a new file',
+    '                        d 1   delete item 1 from their computer',
+    '                      Only that one folder is ever touched. Both sides need 0.27.2+.',
   ],
 };
 
@@ -823,8 +822,6 @@ export class TermCore {
         return this.filesCommand(arg);
       case 'folder':
         return this.folderCommand(arg);
-      case 'open':
-        return this.openCommand(arg);
       case 'again':
         return this.gameCommand('again');
       case 'game':
@@ -1153,37 +1150,29 @@ export class TermCore {
   }
 
   /**
-   * /folder: see another person's LanHub folder (the files you sent them with /send) and delete
-   * things in it, from your own computer. Only that one folder, and only people who are online.
+   * /folder: see another person's LanHub folder (the files you sent them with /send) from your own
+   * computer. In the list, "o 1" opens that item on THEIR screen, "d 1" deletes it on their computer.
+   * Only that one folder is ever touched, and only people who are online.
    */
   private folderCommand(arg: string): unknown {
-    return this.pickPersonThen(arg, '/folder', (id, name) => this.openFolder(id, name, 'manage'));
-  }
-
-  /** /open: show the person's LanHub folder, then a number opens that item on THEIR computer. */
-  private openCommand(arg: string): unknown {
-    return this.pickPersonThen(arg, '/open', (id, name) => this.openFolder(id, name, 'open'));
-  }
-
-  /** Work out whose folder to use (a typed name, the open one-to-one chat, or a pick), then go on. */
-  private pickPersonThen(arg: string, cmd: string, then: (id: string, name: string) => unknown): unknown {
     const online = this.chat.contacts().filter((c) => c.online);
     const match = (q: string) =>
       online.find((c) => c.name.toLowerCase() === q.toLowerCase()) ?? online.find((c) => c.name.toLowerCase().startsWith(q.toLowerCase()));
     const byName = arg ? match(arg) : undefined;
     const current = !arg && this.key && !this.key.startsWith('g:') ? online.find((c) => c.id === this.key) : undefined;
     const who = byName ?? current;
-    if (arg && !byName) return this.print([`  nobody online called "${clean(arg)}"  ·  ${cmd} shows who is online`]);
-    if (who) return then(who.id, clean(who.name));
+    if (arg && !byName) return this.print([`  nobody online called "${clean(arg)}"  ·  /folder shows who is online`]);
+    if (who) return this.showDropFolder(who.id, clean(who.name));
     if (!online.length) return this.print(['  nobody is online. People show up when they open LanHub.']);
     return this.showMenu(['  whose LanHub folder?'], {
       label: 'files',
-      items: online.map((c) => ({ label: clean(c.name), run: () => then(c.id, clean(c.name)) })),
+      items: online.map((c) => ({ label: clean(c.name), run: () => this.showDropFolder(c.id, clean(c.name)) })),
       placeholder: 'type a number',
     });
   }
 
-  private async openFolder(id: string, name: string, mode: 'manage' | 'open'): Promise<unknown> {
+  /** Show the folder, then act with "o <n>" (open on their computer) or "d <n>" (delete it there). */
+  private async showDropFolder(id: string, name: string): Promise<unknown> {
     this.print([`  reading ${name}'s LanHub folder...`]);
     let items: DropItem[];
     try {
@@ -1193,14 +1182,20 @@ export class TermCore {
     }
     if (!items.length) return this.print([`  ${name}'s LanHub folder is empty`]);
     const line = (it: DropItem) => `${fit(clean(it.name) + (it.dir ? '\\' : ''), 42)} ${fit(it.dir ? 'folder' : size(it.size), 9)} ${ago(it.mtime)}`;
-    const hint = mode === 'open' ? 'type a number to open it on their computer  ·  Enter closes' : 'type a number to delete that item  ·  Enter closes';
+    // "o 1" / "open 1" opens; "d 1" / "del 1" deletes. A bare number just nudges toward o/d.
+    const byText = (t: string): (() => unknown) | undefined => {
+      const m = /^(o|open|d|del|delete)\s*(\d+)$/i.exec(t.trim());
+      if (!m) return undefined;
+      const it = items[Number(m[2]) - 1];
+      if (!it) return () => this.print([`  no number ${m[2]}. Type 1 to ${items.length}`]);
+      return /^o/i.test(m[1]) ? () => this.openDropItem(id, name, it) : () => this.deleteDropItem(id, name, it);
+    };
     return this.showMenu([`  ${name}'s LanHub folder — ${items.length} ${items.length === 1 ? 'item' : 'items'}:`], {
       label: 'files',
-      items: items.map((it) => ({
-        label: line(it),
-        run: () => (mode === 'open' ? this.openDropItem(id, name, it) : this.askDeleteDrop(id, name, it)),
-      })),
-      placeholder: hint,
+      items: items.map((it) => ({ label: line(it), run: () => this.print(['  type  o 1  to open it on their computer,  or  d 1  to delete it']) })),
+      byText,
+      notFound: () => '  type  o 1  to open it on their computer,  d 1  to delete it,  or Enter to close',
+      placeholder: 'o 1 opens it on their computer  ·  d 1 deletes it  ·  Enter closes',
     });
   }
 
@@ -1213,21 +1208,13 @@ export class TermCore {
     }
   }
 
-  private askDeleteDrop(id: string, name: string, it: DropItem): void {
-    this.ask = {
-      label: 'files',
-      placeholder: `delete "${short(clean(it.name), 24)}" from ${name}'s computer? type yes`,
-      handle: async (answer) => {
-        if (answer.trim().toLowerCase() !== 'yes') return this.print(['  left it there']);
-        try {
-          await this.chat.deleteDrop(id, it.name);
-          this.print([`  deleted ${clean(it.name)} from ${name}'s LanHub folder`]);
-        } catch (e) {
-          this.print([`  ${clean((e as Error).message)}`]);
-        }
-      },
-    };
-    this.redraw();
+  private async deleteDropItem(id: string, name: string, it: DropItem): Promise<unknown> {
+    try {
+      await this.chat.deleteDrop(id, it.name);
+      return this.print([`  deleted ${clean(it.name)} from ${name}'s LanHub folder`]);
+    } catch (e) {
+      return this.print([`  ${clean((e as Error).message)}`]);
+    }
   }
 
   private groupCommand(arg: string): unknown {
